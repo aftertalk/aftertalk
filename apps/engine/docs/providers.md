@@ -180,14 +180,15 @@ update the table above.
     once, as 16 kHz mono 16-bit WAV (115.2 MB an hour, streamed from the decoded temp file), only after the first
     window with text passed the language and timestamp checks. The windows go on while pyannote.ai works. A failure on
     either side cancels the other, and a diarize failure fails the run (spec #14). A file with no text sends no audio.
-  - Polling stops after the larger of 300 s and half the audio's length, and always at the run deadline; both are
-    `limit_exceeded`. When the cap was hit, stderr says that a longer `--timeout` does not help.
+  - Polling stops after the larger of 300 s and half the audio's length (`provider_unreachable`: a slow queue passes,
+    so trying again may help; stderr says that a longer `--timeout` does not), and always at the run deadline
+    (`limit_exceeded`).
   - Each request is tried up to 3 times on a connection error, a timeout, 408, 429 (`Retry-After` is honoured) or 5xx.
-    `/diarize` is sent again only after a failed connect or an answer of 408, 429 or 5xx; after a timeout, a dropped
-    connection or a failed write a job may exist, so it is not. A phase times out after 30 s, a connect after 5 s. The
+    `/diarize` is sent again only after a failed connect or a 429; after a timeout, a dropped connection, a failed
+    write, a 408 or a 5xx a job may exist (a gateway can answer after pyannote.ai accepted it), so it is not. A phase times out after 30 s, a connect after 5 s. The
     upload may take the time left before the deadline (1800 s without one); an upload that used it all is not sent again.
-  - Errors: 401 and 403 on a request to `base_url` are `provider_auth`; 402 `provider_quota_exceeded`; 413 on the upload
-    `audio_too_long`; a job that failed or was cancelled, and any answer we cannot use, `provider_bad_response`.
+  - Errors: 401 and 403 on a request to `base_url` are `provider_auth`; 402 `provider_quota_exceeded`; a 413 on the upload does
+    not fail the run: it keeps one speaker (`too_long`), and a warning is logged; a job that failed or was cancelled, and any answer we cannot use, `provider_bad_response`.
   - Speakers: each timed word takes the segment that covers its midpoint (`[start, end)` in ms). A segment without
     word times is one unit, placed by its own midpoint. When several segments cover it, the one that overlaps the word
     most wins, then the shorter, then the earlier. When none covers it, the nearest wins (spec item 68), a tie going to

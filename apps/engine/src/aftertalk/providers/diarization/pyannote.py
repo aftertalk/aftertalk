@@ -8,13 +8,15 @@ The flow (spec, Adapters): `POST {base_url}/media/input` for an upload address, 
   `base_url` is http: an own server, the tests) and is never logged or put in an error: it carries a signature.
 - The key goes only to the three `{base_url}` requests, never to the upload host; it is read when a request is built.
 - Each request is tried up to `ATTEMPTS` times on a connection error, a timeout, 408, 429 or 5xx (waits
-  `RETRY_WAITS`, or `Retry-After`). Job creation is sent again only when it provably did not reach the server (a
-  failed connect) or the server answered 408, 429 or 5xx: after a timeout, a dropped connection or a failed write a job
-  may exist, and pyannote bills every job that succeeds. An upload that used its whole wall-clock time (the time left, or
+  `RETRY_WAITS`, or `Retry-After`). Job creation is sent again only after a failed connect (it provably did not
+  reach the server) or a 429: after a timeout, a dropped connection, a failed write, a 408 or a 5xx (a gateway may answer
+  after pyannote accepted it) a job may exist, and pyannote bills every job that succeeds. An upload that used its whole wall-clock time (the time left, or
   `MAX_UPLOAD_SECONDS` without a deadline) is never sent again; the other requests have `JSON_REQUEST_SECONDS` a try. There is no endpoint to cancel a job, so
   one we stop polling runs on.
-- Polling stops at the larger of `MIN_POLL_SECONDS` and half the audio's length, and always at the deadline: both are
-  `limit_exceeded` (`PollingTimeout` for the cap, so the CLI can say which).
+- Polling stops at the larger of `MIN_POLL_SECONDS` and half the audio's length (`PollingTimeout`, code
+  `provider_unreachable`: a slow queue passes, so web may try again), and always at the deadline (`limit_exceeded`).
+- A track over the limits (our check, or a 413 on the upload) raises `UploadTooLarge`: the pipeline then keeps one
+  speaker (`too_long`) instead of failing.
 - `exclusive: true` asks for one speaker at a time; `exclusiveDiarization` is read when the answer has it.
 - Errors carry a fixed code and the usage so far, never provider text, and are raised outside `except` blocks.
 """
@@ -41,6 +43,7 @@ from aftertalk.providers.diarization.protocols import (
     DiarizationOutput,
     DiarizationSegment,
     DiarizationUpload,
+    UploadTooLarge,
 )
 from aftertalk.providers.net import BlockedAddressError, make_client
 from aftertalk.providers.speech.errors import retry_after
@@ -67,10 +70,11 @@ Sleep = Callable[[float], Awaitable[None]]
 
 
 class PollingTimeout(EngineError):
-    """The job did not finish within the polling cap (not the run's deadline). Code `limit_exceeded`."""
+    """The job did not finish within the polling cap (not the run's deadline). Code `provider_unreachable`: a slow
+    queue is passing, so web may try again; the run's own deadline stays `limit_exceeded`."""
 
     def __init__(self, usage: StepUsage | None = None) -> None:
-        super().__init__("limit_exceeded", usage)
+        super().__init__("provider_unreachable", usage)
 
 
 @dataclass
@@ -87,8 +91,6 @@ def _status_code(status: int, *, upload: bool) -> ErrorCode:
         return "provider_quota_exceeded"
     if status in (401, 403):
         return "provider_bad_response" if upload else "provider_auth"  # the presigned URL is pyannote's, not our key
-    if status == 413 and upload:
-        return "audio_too_long"
     if status == 429:
         return "provider_rate_limited"
     if status == 408 or status >= 500:
@@ -201,7 +203,7 @@ class PyannoteDiarization:
         if (caps.max_upload_bytes is not None and audio.size_bytes > caps.max_upload_bytes) or (
             caps.max_audio_seconds is not None and audio.duration_seconds > caps.max_audio_seconds
         ):
-            raise self._fail("audio_too_long")
+            raise UploadTooLarge(self.usage())
         async with self._timed():
             media, url = await self._upload_address(deadline)
             await self._upload(url, audio, deadline)
@@ -323,8 +325,9 @@ class PyannoteDiarization:
         """One request with its own retry budget. Returns a 200 or 201 response; anything else raises.
 
         `wall` caps one try in wall-clock seconds (None: the time left, or `MAX_UPLOAD_SECONDS` without a deadline);
-        an upload that used it all is not sent again (a JSON request is). Not `idempotent` (job creation): after a timeout, a dropped connection
-        or a failed write it is not sent again either, since the server may have acted on it. `billable_seconds` is
+        an upload that used it all is not sent again (a JSON request is). Not `idempotent` (job creation): only a 429 or
+        a failed connect is sent again; after a timeout, a dropped connection, a failed write, a 408 or a 5xx it is not,
+        since the server may have acted on it. `billable_seconds` is
         what may be billed once a try may have reached the server (not after a failed connect or a blocked address).
         """
         counters = self._counters
@@ -373,7 +376,10 @@ class PyannoteDiarization:
                 status = response.status_code
                 if status in (200, 201):
                     return response
-                if not _retryable(status):
+                if status == 413 and upload:
+                    raise UploadTooLarge(self.usage())
+                if not _retryable(status) or (not idempotent and status != 429):
+                    # Job creation: a 408 or 5xx may come after the job was accepted, and a second one is billed too.
                     raise self._fail(_status_code(status, upload=upload))
                 problem = _status_code(status, upload=upload)
                 pause = retry_after(response)

@@ -349,6 +349,13 @@ async def test_on_windows_a_diarized_run_leaves_no_map_and_no_temp_file(
             with pytest.raises(asyncio.CancelledError):
                 await task
             del task
+            # A window's encoding thread may still be running when the cancel lands; it holds the map until it ends
+            # (documented; the hourly sweep covers a crash). Wait for it: with GC off, a leaked reference never clears.
+            for _ in range(200):
+                if maps and maps[0]() is None:
+                    break
+                await asyncio.sleep(0.01)
+            decode.retry_removals()
         else:
             with pytest.raises(EngineError):
                 await _diarized(fake_speech, fake_pyannote, path)

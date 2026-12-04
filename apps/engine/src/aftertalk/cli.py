@@ -306,9 +306,10 @@ def _clock(seconds: float) -> str:
 def _progress(event: Any, diarization_host: str | None = None) -> None:
     """Progress lines on stderr: steps, the audio length and window counts, never text."""
     if event.step == "diarize" and event.kind == "started":
-        # The host of the connection the user configured (not the upload address pyannote picks): the recording now
-        # goes to a second company.
-        typer.echo(f"identifying speakers (uploading the recording to {diarization_host or 'the diarizer'})", err=True)
+        # The recording goes to a second company: to storage the provider picks (its presigned upload address), which
+        # is not the host the user configured, so the notice names the provider's storage and the host it goes through.
+        where = "pyannote.ai storage" + (f" via {diarization_host}" if diarization_host else "")
+        typer.echo(f"identifying speakers (uploading the recording to {where})", err=True)
     elif event.step == "decode" and event.kind == "started":
         typer.echo("decoding audio", err=True)
     elif event.step == "decode" and event.kind == "finished" and event.audio_seconds is not None:

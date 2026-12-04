@@ -61,6 +61,7 @@ import asyncio
 import hashlib
 import threading
 import time
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -78,7 +79,7 @@ from aftertalk.models.transcript import Segment, Source, Speaker, Transcript, Wo
 from aftertalk.models.usage import JobLimits, StepUsage
 from aftertalk.pipeline.filter import fails_scores, filter_hallucinations
 from aftertalk.pipeline.turns import ChannelPart, SpeakerSpan, build_channel_turns, build_speaker_turns, build_turns
-from aftertalk.providers.diarization.protocols import DiarizationOutput, DiarizationProvider
+from aftertalk.providers.diarization.protocols import DiarizationOutput, DiarizationProvider, UploadTooLarge
 from aftertalk.providers.speech.languages import normalize_language
 from aftertalk.providers.speech.protocols import SpeechProvider
 
@@ -727,14 +728,24 @@ class _Run:
             if gate.go and not self.untimed_text:
                 self.state.step = "diarize"  # only diarization is left: a deadline now reports its usage
 
+        too_large = False
+
         async def run_diarize() -> DiarizationOutput | None:
+            nonlocal too_large
             await gate.event.wait()
             if not gate.go:
                 return None
             upload = self.upload
             assert upload is not None
             self.emit(PipelineEvent("diarize", "started", audio_seconds=self.duration))
-            output, _ = await diarizer.diarize(upload, deadline=self.deadline)
+            try:
+                output, _ = await diarizer.diarize(upload, deadline=self.deadline)
+            except UploadTooLarge:
+                # Over the diarizer's limits after all (a 413 on the upload): the paid transcription is kept, with one
+                # speaker, as when our own size check skips it. Logged, so a wrong limit constant gets noticed.
+                log("warning", "diarization upload refused as too large", step="diarize")
+                too_large = True
+                return None
             self.emit(PipelineEvent("diarize", "finished", audio_seconds=self.duration))
             return output
 
@@ -747,7 +758,13 @@ class _Run:
         finally:
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+            # A failed or cancelled task's traceback holds the frames that viewed the decoded audio (a `to_thread`
+            # call's arguments, the upload URL): free them now, not at GC time, so Windows can delete the temp file.
+            for outcome in outcomes:
+                if isinstance(outcome, BaseException):
+                    traceback.clear_frames(outcome.__traceback__)
+            del outcomes
             if self.upload is not None:
                 self.upload.close()
         failed: BaseException | None = None
@@ -770,7 +787,7 @@ class _Run:
         output = None if diarizing.cancelled() else diarizing.result()  # cancelled: abandoned after an untimed window
         gate.on_abandon = None
         del tasks, transcribing, diarizing
-        return output, gate.reason
+        return output, "too_long" if too_large else gate.reason
 
     # ---- split ----
 

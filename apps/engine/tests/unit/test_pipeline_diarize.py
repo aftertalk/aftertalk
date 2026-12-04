@@ -190,6 +190,18 @@ async def test_over_the_diarizers_limits_is_skipped(
     assert result.diarization_skipped == "too_long"
 
 
+async def test_a_413_on_the_diarization_upload_is_skipped_not_failed(
+    fake_speech: FakeSpeech, fake_pyannote: FakePyannote, four: Path
+) -> None:
+    fake_speech.forced = [reply(["a", "b"])]
+    fake_pyannote.forced["upload"] = [PForced(413, PYANNOTE_MARKER)]
+    result = await run(fake_speech, fake_pyannote, four)
+    assert result.diarization_skipped == "too_long"
+    assert result.transcript.text == "a b" and result.transcript.source.diarized is False  # type: ignore[union-attr]
+    assert fake_pyannote.requests("diarize") == []
+    assert steps(result) == ["decode", "transcribe", "diarize"]  # the requests it did send are reported
+
+
 async def test_no_speakers_found_is_one_speaker(
     fake_speech: FakeSpeech, fake_pyannote: FakePyannote, four: Path
 ) -> None:

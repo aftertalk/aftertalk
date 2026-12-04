@@ -49,7 +49,7 @@ def test_automatic_with_a_connection(
     assert data["transcript"]["source"]["diarized"] is True
     assert [s["label"] for s in data["transcript"]["speakers"]] == ["Speaker 1", "Speaker 2"]
     assert [u["step"] for u in data["usage"]] == ["decode", "transcribe", "diarize"]
-    assert "identifying speakers (uploading the recording to 127.0.0.1)" in result.stderr
+    assert "identifying speakers (uploading the recording to pyannote.ai storage via 127.0.0.1)" in result.stderr
     assert PKEY not in result.output and MARKER not in result.output
 
 

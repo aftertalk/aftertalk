@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol
 
+from aftertalk.models.errors import EngineError
 from aftertalk.models.usage import StepUsage
 
 __all__ = [
@@ -17,7 +18,17 @@ __all__ = [
     "DiarizationProvider",
     "DiarizationSegment",
     "DiarizationUpload",
+    "UploadTooLarge",
 ]
+
+
+class UploadTooLarge(EngineError):
+    """The track is over the diarizer's limits (our check, or a 413 on the upload). The pipeline does not fail on it:
+    the run keeps one speaker with `diarization_skipped="too_long"`. Code `provider_bad_response` if it ever escapes,
+    never `audio_too_long`, which is the speech provider's."""
+
+    def __init__(self, usage: StepUsage | None = None) -> None:
+        super().__init__("provider_bad_response", usage)
 
 
 @dataclass(frozen=True)

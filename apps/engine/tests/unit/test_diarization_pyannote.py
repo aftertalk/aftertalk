@@ -12,6 +12,7 @@ from aftertalk.audio.decode import to_mono
 from aftertalk.audio.encode import MonoWav, encode_pcm
 from aftertalk.models.connections import DiarizationConnection
 from aftertalk.models.errors import EngineError
+from aftertalk.providers.diarization.protocols import UploadTooLarge
 from aftertalk.providers.diarization.pyannote import MODEL, PollingTimeout, PyannoteDiarization
 from aftertalk.providers.net import make_client
 
@@ -130,12 +131,12 @@ def test_an_unknown_status_keeps_polling(fake_pyannote: FakePyannote) -> None:
     assert len(fake_pyannote.requests("job")) == 5
 
 
-def test_polling_cap_is_limit_exceeded(fake_pyannote: FakePyannote) -> None:
+def test_polling_cap_is_provider_unreachable(fake_pyannote: FakePyannote) -> None:
     fake_pyannote.statuses = ["running"]
     clock = Clock()
     with pytest.raises(PollingTimeout) as info:
         asyncio.run(diarize(fake_pyannote, clock=clock, sleep=clock.sleep, poll_interval=2.0))
-    assert info.value.code == "limit_exceeded"
+    assert info.value.code == "provider_unreachable"  # a slow queue: web may try again
     assert sum(clock.slept) == pytest.approx(300.0)  # a 1 s file: the 300 s floor
     assert all(pause <= 2.0 for pause in clock.slept)
 
@@ -184,7 +185,6 @@ def test_a_past_deadline_sends_nothing(fake_pyannote: FakePyannote) -> None:
         ("media", 400, "provider_bad_response"),
         ("media", 302, "provider_bad_response"),
         ("upload", 403, "provider_bad_response"),
-        ("upload", 413, "audio_too_long"),
         ("diarize", 401, "provider_auth"),
         ("diarize", 402, "provider_quota_exceeded"),
         ("job", 404, "provider_bad_response"),
@@ -197,7 +197,29 @@ def test_status_codes(fake_pyannote: FakePyannote, route: str, status: int, code
     assert len(fake_pyannote.requests(route)) == 1  # not retried
 
 
-@pytest.mark.parametrize("route", ["media", "upload", "diarize", "job"])
+def test_413_on_the_upload_is_too_large(fake_pyannote: FakePyannote) -> None:
+    fake_pyannote.forced["upload"] = [Forced(413, MARKER)]
+    err = asyncio.run(fails(fake_pyannote))
+    assert isinstance(err, UploadTooLarge) and err.code != "audio_too_long"
+    assert len(fake_pyannote.requests("upload")) == 1 and fake_pyannote.requests("diarize") == []
+
+
+@pytest.mark.parametrize("status", [408, 500, 502, 504])
+def test_job_creation_is_not_sent_again_after_a_408_or_5xx(fake_pyannote: FakePyannote, status: int) -> None:
+    """The job may have been accepted before a gateway answered: a second one would be billed too."""
+    fake_pyannote.forced["diarize"] = [Forced(status, MARKER)]
+    err = asyncio.run(fails(fake_pyannote))
+    assert err.code == "provider_unreachable" and len(fake_pyannote.requests("diarize")) == 1
+    assert err.usage is not None and err.usage.audio_seconds is not None  # it may be billed
+
+
+def test_job_creation_is_sent_again_after_a_429(fake_pyannote: FakePyannote) -> None:
+    fake_pyannote.forced["diarize"] = [Forced(429, MARKER)]
+    asyncio.run(diarize(fake_pyannote))
+    assert len(fake_pyannote.requests("diarize")) == 2
+
+
+@pytest.mark.parametrize("route", ["media", "upload", "job"])
 def test_5xx_is_retried_then_succeeds(fake_pyannote: FakePyannote, route: str) -> None:
     fake_pyannote.forced[route] = [Forced(503, MARKER), Forced(500, MARKER)]
     asyncio.run(diarize(fake_pyannote))
@@ -205,9 +227,9 @@ def test_5xx_is_retried_then_succeeds(fake_pyannote: FakePyannote, route: str) -
 
 
 def test_5xx_three_times_fails(fake_pyannote: FakePyannote) -> None:
-    fake_pyannote.forced["diarize"] = [Forced(502, MARKER)] * 3
+    fake_pyannote.forced["job"] = [Forced(502, MARKER)] * 3
     err = asyncio.run(fails(fake_pyannote))
-    assert err.code == "provider_unreachable" and len(fake_pyannote.requests("diarize")) == 3
+    assert err.code == "provider_unreachable" and len(fake_pyannote.requests("job")) == 3
 
 
 def test_429_honours_retry_after(fake_pyannote: FakePyannote) -> None:
@@ -345,7 +367,7 @@ def test_too_large_is_refused_before_any_request(fake_pyannote: FakePyannote) ->
             raise AssertionError("never read")
 
     err = asyncio.run(fails(fake_pyannote, Huge()))  # type: ignore[arg-type]
-    assert err.code == "audio_too_long" and fake_pyannote.seen == []
+    assert isinstance(err, UploadTooLarge) and fake_pyannote.seen == []
 
 
 def test_check_sends_no_audio_and_finds_a_bad_key(fake_pyannote: FakePyannote) -> None:
