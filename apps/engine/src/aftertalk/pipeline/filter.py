@@ -12,7 +12,7 @@ segment is dropped when
    "Tak." three times keeps the answers (the cloud dropped them all).
 
 A rule whose score the provider did not send is skipped, so without scores nothing is filtered. A rule that needs
-the length is skipped for a segment without times. Mixed audio is never filtered (decision #10).
+the length is skipped for a segment without times. Mixed audio is never filtered (spec: Engine pipeline, transcribe).
 """
 
 from collections import Counter

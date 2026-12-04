@@ -94,6 +94,21 @@ def test_split_without_the_audio_extra_exits_2(
     assert fake_speech.seen == []
 
 
+def test_split_on_a_mono_file_without_the_audio_extra_is_mixed(
+    fake_speech: FakeSpeech, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing() -> None:
+        raise AssertionError("a mono file never loads voice detection")
+
+    monkeypatch.setattr("aftertalk.audio.vad.silero_available", lambda: False)
+    monkeypatch.setattr("aftertalk.pipeline.transcribe.load_detector", missing)
+    mono = make_tone(tmp_path / "mono.wav", seconds=3.0, channels=1)
+    result = invoke(setup(tmp_path, fake_speech.base_url), "transcribe", str(mono), "--channels", "split")
+    assert result.exit_code == 0, result.output
+    assert "the file has 1 channel(s); it was transcribed as one mixed track" in result.stderr
+    assert len(fake_speech.seen) == 1
+
+
 # ---- a real split run ----
 
 
