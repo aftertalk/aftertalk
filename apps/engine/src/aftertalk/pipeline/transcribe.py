@@ -40,8 +40,8 @@ side's usage, the windows' when both failed, and diarize's for a deadline once o
 times are shifted by the start offset, and the turns come from `turns.build_speaker_turns` (speakers "Speaker 1",
 "Speaker 2"... by first speech; `source.diarized`). It is skipped, with one speaker and `diarization_skipped` saying
 why, when a window with text has no times (`no_times`: the first one uploads nothing; a later one cancels the
-diarization, which is not used though a job may already be billed), the track is over the diarizer's limits (`too_long`, nothing
-sent) or the diarizer found no speakers (`no_speakers`); a file without text sends it no audio.
+diarization, which is not used though a job may already be billed), the track is over the diarizer's limits (`too_long`: by its
+capabilities, nothing sent; or a 413 on the upload) or the diarizer found no speakers (`no_speakers`); a file without text sends it no audio.
 
 `channels="split"` (a two-channel file; anything else falls back to `mix`, with speakers that have no role and the
 default label, and `source.channel_mode` says "mix"): one speaker per channel, channel 0 first, with the caller's
