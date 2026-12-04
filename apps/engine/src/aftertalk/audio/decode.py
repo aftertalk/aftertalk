@@ -115,21 +115,34 @@ class DecodedAudio:
 
 
 _PENDING: dict[Path, Path | None] = {}  # temp files that could not be deleted yet, and their fallback directory
+_ATTEMPTS: dict[Path, int] = {}  # failed deletions per pending temp file
 _PENDING_LOCK = threading.Lock()
+REMOVAL_ATTEMPTS = 5  # after this many failed deletions a file is left to the hourly sweep
 
 
 def _remove(path: Path | None, own_dir: Path | None) -> None:
     """Delete the temp file; on POSIX a live memory map keeps working until it is dropped.
 
-    Windows refuses to delete a file that is still mapped: it is then kept for `retry_removals()`.
+    Windows refuses to delete a file that is still mapped: it is then kept for `retry_removals()`, up to
+    `REMOVAL_ATTEMPTS` failures. A failure that never clears (permissions) is then given up on and logged once.
     """
     if path is not None:
         try:
             path.unlink(missing_ok=True)
         except OSError:
             with _PENDING_LOCK:
-                _PENDING[path] = own_dir
+                attempts = _ATTEMPTS.get(path, 0) + 1
+                if attempts < REMOVAL_ATTEMPTS:
+                    _ATTEMPTS[path] = attempts
+                    _PENDING[path] = own_dir
+                    return
+                _ATTEMPTS.pop(path, None)
+            log("warning", "temp audio file not removed, left to the sweep", step="decode")
+            if own_dir is not None:
+                shutil.rmtree(own_dir, ignore_errors=True)
             return
+        with _PENDING_LOCK:
+            _ATTEMPTS.pop(path, None)
     if own_dir is not None:
         shutil.rmtree(own_dir, ignore_errors=True)
 

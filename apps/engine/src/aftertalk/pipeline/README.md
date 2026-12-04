@@ -13,8 +13,8 @@ Two modes, set by `options.channels`:
   `source.channel_mode` says so). Windows are the speech segments of each channel (`audio/vad.py`, the `[audio]`
   extra; Silero with threshold 0.4, 250 ms minimum speech, 800 ms minimum silence, 5 min longest segment). One
   request per speech segment, so a 30-minute call can mean hundreds of requests. Channels run in parallel, the
-  windows of one channel in order; each request's prompt is the last 500 characters of that channel's text so far,
-  starting from `--prompt`. After the windows, `filter.py` drops likely hallucinations (see `docs/providers.md`) and
+  windows of one channel in order; each request's prompt is `--prompt` as a fixed prefix, then the end of that
+  channel's text so far, 500 characters in all; segments the filter's score rules would drop are left out of it. After the windows, `filter.py` drops likely hallucinations (see `docs/providers.md`) and
   `turns.build_channel_turns` merges the channels into turns by start time (channel 0 first on ties). A channel
   without speech is a speaker with no turns; a file without speech is an empty transcript and sends no request.
 

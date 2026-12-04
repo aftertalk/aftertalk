@@ -34,7 +34,7 @@ label defaults from its role). `--speakers` and `--roles` only work with `split`
 that does not have two channels is mixed, with a warning on stderr.
 
 Split needs voice detection, the `[audio]` extra: `pip install 'aftertalk[audio]'`, or in this repo
-`uv sync --project apps/engine --extra audio`. Without it `--channels split` exits 2. It sends one request per speech
+`uv sync --project apps/engine --extra audio`. Without it `--channels split` on a two-channel file exits 2 (a mono file is mixed and does not need it). It sends one request per speech
 segment, which can be hundreds for a 30-minute call, so check your provider's rate limits. A hallucination filter
 drops likely filler; `--format json` reports the count as `dropped_segments`, and stderr says it too. Formats:
 `text`, `md`, `vtt`, `srt`, `json`. Details and limits: `docs/providers.md`.

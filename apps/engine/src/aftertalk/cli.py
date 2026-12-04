@@ -371,7 +371,7 @@ def transcribe(
     (decode, vad for split, transcribe). `--channels split` sends each speech segment of each channel on its own.
     """
     from aftertalk.audio.decode import probe_duration
-    from aftertalk.audio.vad import INSTALL_HINT, silero_available
+    from aftertalk.audio.vad import INSTALL_HINT, AudioExtraMissing
     from aftertalk.models.errors import EngineError
     from aftertalk.pipeline import TimesUnavailable, TranscribeOptions
     from aftertalk.providers.speech.languages import normalize_language
@@ -402,9 +402,6 @@ def transcribe(
         if len(set(role_list)) != 2:
             typer.echo("--roles: at most one speaker per role", err=True)
             raise typer.Exit(2)
-    if split and not silero_available():
-        typer.echo(f"--channels split needs voice detection: {INSTALL_HINT}", err=True)
-        raise typer.Exit(2)
     conn = _speech_connection(connections)
     block_private = _cli_settings().block_private_addresses
     seconds = timeout if timeout is not None else default_timeout(probe_duration(audio_file))
@@ -424,6 +421,9 @@ def transcribe(
         result = asyncio.run(_transcribe(conn, audio_file, options, block_private, seconds))
     except TimesUnavailable:
         no_times = True
+    except AudioExtraMissing:  # known only once the file turns out to have two channels
+        typer.echo(f"--channels split on a two-channel file needs voice detection: {INSTALL_HINT}", err=True)
+        raise typer.Exit(2) from None
     except Exception as exc:
         failure = _failure(exc)
     if no_times:
@@ -438,7 +438,9 @@ def transcribe(
         raise typer.Exit(1)
     transcript = result.transcript
     if split and transcript.source is not None and transcript.source.channel_mode == "mix":
-        typer.echo("the file does not have two channels; it was transcribed as one mixed track", err=True)
+        count = transcript.source.channels
+        has = f"has {count} channel(s)" if count is not None else "does not have two channels"
+        typer.echo(f"the file {has}; it was transcribed as one mixed track", err=True)
     if result.dropped_segments:
         typer.echo(f"dropped {result.dropped_segments} segment(s) as likely hallucinations", err=True)
     speech_format = next((u.speech_format for u in result.usage if u.step == "transcribe"), None)

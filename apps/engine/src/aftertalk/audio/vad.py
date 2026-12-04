@@ -40,6 +40,7 @@ INSTALL_HINT = "pip install 'aftertalk[audio]'"
 SpeechDetector = Callable[[np.ndarray, float, threading.Event], list[tuple[int, int]]]
 
 _LOCK = threading.Lock()
+LOCK_POLL_SECONDS = 0.5  # how often a run waiting for the model checks `stop`
 
 
 class AudioExtraMissing(ImportError):
@@ -87,7 +88,10 @@ def detect_speech(
     from silero_vad import get_speech_timestamps
 
     longest = max(1, int(max_speech_seconds * SAMPLE_RATE))
-    with _LOCK:
+    while not _LOCK.acquire(timeout=LOCK_POLL_SECONDS):  # a job queued behind another still stops at its deadline
+        if stop is not None and stop.is_set():
+            raise DetectionStopped
+    try:
         scaled = np.asarray(samples).astype(np.float32)  # one copy of the channel: 4 bytes a sample
         scaled /= 32768.0
         wav = torch.from_numpy(scaled)
@@ -104,6 +108,8 @@ def detect_speech(
             progress_tracking_callback=progress,
         )
         del wav
+    finally:
+        _LOCK.release()
     ranges: list[tuple[int, int]] = []
     total = len(samples)
     for item in found:

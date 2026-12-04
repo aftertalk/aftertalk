@@ -11,8 +11,8 @@ Rules for both modes:
   several are allowed, fails there (`language_not_allowed`, checked here, not in the adapter), whichever answer
   arrives first. A window without text never fails on its language and never decides; when no window has text the
   transcript has no language. The order in which windows are tried differs per mode (below).
-- `require_times` (the caller will write subtitles): the first answer with text that comes back without any times
-  (`timing` none) fails there with `TimesUnavailable`, before the rest is paid for; per channel for `split`.
+- `require_times` (the caller will write subtitles): any answer with text that comes back without any times
+  (`timing` none) fails there with `TimesUnavailable`, before the rest is paid for.
 - A provider time is first bounded by the window's audio (compared in milliseconds, each word and each segment on
   its own): an end up to `SENT_SLACK_SECONDS` past the window's end is cut to it; an end further past, or a start
   past it, is no time (the text is kept). Every time is then shifted by the window's start plus the audio's start
@@ -36,7 +36,8 @@ default label, and `source.channel_mode` says "mix"): one speaker per channel, c
 labels and roles (default: customer on channel 0, agent on channel 1; a label defaults from its role). The windows
 are each channel's speech segments (`audio/vad.py`, one channel at a time). Channels are sent concurrently (at most
 `concurrency` requests at once), the windows of one channel in order, each with the previous text of the same
-channel as the prompt (the last `CHAIN_CHARS` characters, starting from the caller's prompt or empty). Language:
+channel as the prompt (`_chain_prompt`: the caller's prompt as a fixed prefix, then as much of the channel's
+previous text as fits `CHAIN_CHARS` characters; a segment the filter's score rules would drop is left out). Language:
 the first five windows of the call in time order (both channels, ties channel 0 first) are tried longest first, each
 with only the caller's prompt, until one has text that survives the filter's score rules; each answer is kept and
 reused in its channel's chain, never sent twice. After the windows, the hallucination filter (`filter.py`) drops
@@ -273,6 +274,23 @@ def _has_real_text(part: Transcript, sent: float) -> bool:
     return any(seg.text.strip() and not fails_scores(seg) for seg in _shifted(part.segments, 0.0, sent))
 
 
+def _chain_text(part: Transcript, sent: float) -> str:
+    """`split`: the text an answer adds to its channel's chain, without segments the filter's score rules would drop
+    (filler fed back as a prompt tends to be repeated on the next near-silence)."""
+    if not part.segments:
+        return part.text.strip()
+    kept = (seg.text.strip() for seg in _shifted(part.segments, 0.0, sent) if not fails_scores(seg))
+    return " ".join(text for text in kept if text)
+
+
+def _chain_prompt(prefix: str, tail: str) -> str | None:
+    """`split`: the prompt of a request: the caller's prompt (`prefix`, already cut to `CHAIN_CHARS`) and the end of
+    the channel's previous text, `CHAIN_CHARS` characters in all. The caller's terms never fall out of the chain."""
+    room = CHAIN_CHARS - len(prefix) - 1 if prefix else CHAIN_CHARS
+    tail = tail[-room:].strip() if room > 0 else ""
+    return f"{prefix} {tail}".strip() or None
+
+
 def _encode(samples: np.ndarray, window: Window, channel: int | None, fmt: AudioFormat) -> EncodedAudio:
     """One window as an upload: the mono mix (`channel` None) or one channel."""
     if channel is None:
@@ -321,6 +339,28 @@ def _check_options(options: TranscribeOptions) -> None:
             raise ValueError("allowed_languages: at least one, each a language the engine knows")
 
 
+def _log_code(error: Exception) -> str:
+    """The `error_code` a failed run is logged with: a provider without times or a missing extra is not our bug."""
+    if isinstance(error, EngineError):
+        return error.code
+    if isinstance(error, TimesUnavailable):
+        return "times_unavailable"
+    if isinstance(error, AudioExtraMissing):
+        return "audio_extra_missing"
+    return "internal"
+
+
+def _detector() -> SpeechDetector:
+    """Voice detection for `split`, loaded only once the file turns out to have two channels."""
+    try:
+        detector = load_detector()
+    except AudioExtraMissing:
+        detector = None
+    if detector is None:
+        raise AudioExtraMissing(INSTALL_HINT)
+    return detector
+
+
 async def transcribe_file(
     path: Path,
     speech: SpeechProvider,
@@ -331,16 +371,10 @@ async def transcribe_file(
     detector: SpeechDetector | None = None,
 ) -> TranscribeResult:
     """Transcribe `path` with `speech`. Raises `EngineError` with a fixed code on any failure, or `TimesUnavailable`
-    with `require_times`. Bad options (an unknown language among them) raise `ValueError`, and `split` without the
-    `[audio]` extra (and no `detector`) raises `AudioExtraMissing`, both before anything is read."""
+    with `require_times`. Bad options (an unknown language among them) raise `ValueError` before anything is read.
+    `split` on a two-channel file without the `[audio]` extra (and no `detector`) raises `AudioExtraMissing` once the
+    file is decoded, before any request; a file that falls back to `mix` does not need the extra."""
     _check_options(options)
-    if options.channels == "split" and detector is None:
-        try:
-            detector = load_detector()
-        except AudioExtraMissing:
-            pass
-        if detector is None:
-            raise AudioExtraMissing(INSTALL_HINT)
     started = time.monotonic()
     timeout = limits.timeout_seconds if limits is not None else None
     deadline = None if timeout is None else started + timeout
@@ -354,7 +388,7 @@ async def transcribe_file(
         return result
     except TimeoutError:
         error = EngineError("limit_exceeded", state.usage())
-    except (EngineError, TimesUnavailable) as err:
+    except (EngineError, TimesUnavailable, AudioExtraMissing) as err:
         error = err
     except Exception:
         error = EngineError("internal", state.usage())  # a bug of ours; its text is not shown
@@ -364,7 +398,7 @@ async def transcribe_file(
     # Raised outside the except block: nothing is chained to it. Its traceback is dropped, so the frames that held
     # the decoded audio are gone and a temp file Windows would not delete while mapped can be deleted now.
     error = error.with_traceback(None)
-    code = error.code if isinstance(error, EngineError) else "internal"
+    code = _log_code(error)
     log("info", "transcribe failed", step=state.step, error_code=code, duration_ms=_ms_since(started))
     retry_removals()
     try:
@@ -408,8 +442,8 @@ async def _run(
             name = path.name if "/" not in path.name and "\\" not in path.name else None
             run = _Run(speech, options, deadline, state, emit, audio, _language(options))
             try:
-                if options.channels == "split" and audio.samples.shape[1] == 2 and detector is not None:
-                    return await run.split(detector, usage, sha, name)
+                if options.channels == "split" and audio.samples.shape[1] == 2:
+                    return await run.split(detector or _detector(), usage, sha, name)
                 return await run.mix(usage, sha, name)
             finally:
                 run.drop()  # no reference to the map outlives the block, so close() can delete the file
@@ -467,7 +501,6 @@ class _Run:
         self.language = language
         self.done = 0
         self.total = 0
-        self.timed_checked: set[int] = set()  # channels whose first answer with text was checked for times
 
     def drop(self) -> None:
         self.samples = None
@@ -477,11 +510,9 @@ class _Run:
         self.emit(PipelineEvent("transcribe", kind, self.done, self.total, self.duration))
 
     def _times(self, part: Transcript, channel: int) -> None:
-        """`require_times`: the channel's first answer with text must have times."""
-        if not self.options.require_times or channel in self.timed_checked or not _has_text(part):
-            return
-        self.timed_checked.add(channel)
-        if part.timing == "none":
+        """`require_times`: every answer with text must have times (the adapter may drop to a form without them
+        mid-run)."""
+        if self.options.require_times and _has_text(part) and part.timing == "none":
             raise TimesUnavailable(self.state.totals.usage())
 
     async def _send(self, window: Window, channel: int | None, prompt: str | None) -> Transcript:
@@ -632,6 +663,10 @@ class _Run:
         self._progress("finished")
         return TranscribeResult(transcript=transcript, usage=usage, dropped_segments=dropped)
 
+    def _prefix(self) -> str:
+        """The caller's prompt as the fixed start of every `split` request, cut to its last `CHAIN_CHARS`."""
+        return (self.options.prompt or "").strip()[-CHAIN_CHARS:].strip()
+
     async def _probe(self, windows: list[list[Window]], answers: dict[tuple[int, int], Transcript]) -> None:
         """Language for `split`: the first windows of the call, longest first, until one has real text."""
         if self.language.decided:
@@ -640,7 +675,7 @@ class _Run:
             ((w.start, channel, index) for channel in (0, 1) for index, w in enumerate(windows[channel])),
         )[:PROBE_WINDOWS]
         length = {(c, i): windows[c][i].stop - windows[c][i].start for _, c, i in first}
-        start = (self.options.prompt or "").strip()[-CHAIN_CHARS:] or None  # what each chain starts from
+        start = _chain_prompt(self._prefix(), "")  # what each chain starts from
         for _, channel, index in sorted(first, key=lambda item: -length[(item[1], item[2])]):
             window = windows[channel][index]
             part = await self._send(window, channel, start)
@@ -660,21 +695,22 @@ class _Run:
         speaker: str,
         limit: asyncio.Semaphore,
     ) -> None:
-        chain = (self.options.prompt or "").strip()
+        prefix = self._prefix()
+        chain = ""  # the channel's previous text, without the caller's prompt
         for index, window in enumerate(windows):
+            sent = (window.stop - window.start) / SAMPLE_RATE
             part = answers.pop((channel, index), None)
             if part is None:
                 detecting = not self.language.decided
                 async with limit:
-                    part = await self._send(window, channel, chain[-CHAIN_CHARS:] or None)
-                if detecting and _has_real_text(part, (window.stop - window.start) / SAMPLE_RATE):
+                    part = await self._send(window, channel, _chain_prompt(prefix, chain))
+                if detecting and _has_real_text(part, sent):
                     self.language.decide(part, self.state.totals)
                 self._times(part, channel)
-            text = part.text.strip()
+            text = _chain_text(part, sent)
             if text:
                 chain = f"{chain} {text}".strip()[-CHAIN_CHARS:]
             start = window.start / SAMPLE_RATE + self.offset
-            sent = (window.stop - window.start) / SAMPLE_RATE
             parts.append(
                 ChannelPart(speaker, channel, index, round(start, 3), _shifted(part.segments, start, sent, speaker))
             )

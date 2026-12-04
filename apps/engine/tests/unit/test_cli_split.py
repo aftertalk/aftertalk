@@ -169,7 +169,7 @@ def test_split_on_a_mono_file_is_mixed_with_a_warning(
     mono = make_tone(tmp_path / "mono.wav", seconds=3.0, channels=1)
     result = invoke(setup(tmp_path, fake_speech.base_url), "transcribe", str(mono), "--channels", "split", "-f", "json")
     assert result.exit_code == 0, result.output
-    assert "the file does not have two channels; it was transcribed as one mixed track" in result.stderr
+    assert "the file has 1 channel(s); it was transcribed as one mixed track" in result.stderr
     transcript = json.loads(result.stdout)["transcript"]
     assert transcript["source"]["channel_mode"] == "mix" and detector.calls == 0
     assert [s["id"] for s in transcript["speakers"]] == ["s1"]
