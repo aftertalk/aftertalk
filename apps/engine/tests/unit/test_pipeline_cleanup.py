@@ -273,6 +273,31 @@ async def test_cancelling_a_run_still_retries_the_removals(
     assert retried == [1]
 
 
+def test_a_removal_that_never_succeeds_is_given_up_after_a_few_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(decode, "_PENDING", {})
+    monkeypatch.setattr(decode, "_ATTEMPTS", {})
+    own_dir = tmp_path / "aftertalk-audio-fallback"
+    own_dir.mkdir()
+    temp = own_dir / "aftertalk-x.pcm"
+    temp.write_bytes(b"\0" * 16)
+    unlink = Path.unlink
+
+    def refused(self: Path, missing_ok: bool = False) -> None:
+        if self == temp:
+            raise PermissionError(13, "Access is denied", str(self))
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refused)
+    decode._remove(temp, own_dir)
+    for _ in range(decode.REMOVAL_ATTEMPTS - 2):
+        assert decode.retry_removals() == 1
+    assert decode.retry_removals() == 0  # the last attempt gives up
+    assert decode._PENDING == {} and decode._ATTEMPTS == {}
+    assert decode.retry_removals() == 0  # and no warning on every later run
+
+
 # ---- diarization (mixed audio): the streamed upload holds no map past the run ----
 
 

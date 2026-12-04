@@ -7,6 +7,7 @@ from aftertalk.pipeline.filter import (
     LOW_COMPRESSION_RATIO,
     LOW_COMPRESSION_SECONDS,
     MIN_AVG_LOGPROB,
+    REPEAT_MIN_AVG_LOGPROB,
     REPETITIONS,
     SHORT_MIN_AVG_LOGPROB,
     SHORT_SECONDS,
@@ -36,6 +37,7 @@ def test_constants_are_the_spec() -> None:
     assert MIN_AVG_LOGPROB == -0.7
     assert (LOW_COMPRESSION_SECONDS, LOW_COMPRESSION_RATIO) == (2.0, 0.5)
     assert REPETITIONS == 3
+    assert REPEAT_MIN_AVG_LOGPROB == -0.3
 
 
 # ---- rule 1: shorter than 1 s and avg_logprob under -0.45 ----
@@ -83,48 +85,62 @@ def test_rule_low_compression(end: float, ratio: float, dropped: bool) -> None:
     assert kept([s]) == ([] if dropped else [s])
 
 
-# ---- rule 4: the same speaker with the same text in 3 or more segments ----
+# ---- rule 4: the same speaker with the same text in 3 or more segments, under -0.3 ----
+
+WEAK = -0.35  # under the repeat bound, above the score rules' bounds
+SURE = -0.25
 
 
-def test_three_repeats_are_all_dropped_two_are_kept() -> None:
-    two = [seg("Dziękuję.", start=i, end=i + 0.5) for i in range(2)]
+def test_three_weak_repeats_are_all_dropped_two_are_kept() -> None:
+    two = [seg("Dziękuję.", start=i, end=i + 2.5, logprob=WEAK) for i in range(2)]
     assert kept(two) == two
-    three = [seg("Dziękuję.", start=i, end=i + 0.5) for i in range(3)] + [seg("other", start=9, end=10)]
-    out, dropped = filter_hallucinations(three)
+    three = [seg("Dziękuję.", start=3 * i, end=3 * i + 2.5, logprob=WEAK) for i in range(3)]
+    out, dropped = filter_hallucinations([*three, seg("other", start=9, end=10)])
     assert [s.text for s in out] == ["other"] and dropped == 3
 
 
+def test_confident_repeats_are_kept() -> None:
+    """A customer who answers "Tak." three times keeps the answers: a repeat alone is not enough."""
+    answers = [seg("Tak.", start=3 * i, end=3 * i + 2.5, logprob=SURE) for i in range(3)]
+    assert kept(answers) == answers
+    at_bound = [seg("Tak.", start=3 * i, end=3 * i + 2.5, logprob=REPEAT_MIN_AVG_LOGPROB) for i in range(3)]
+    assert kept(at_bound) == at_bound
+    mixed = [*answers, seg("Tak.", start=10, end=12.5, logprob=WEAK)]  # only the weak one goes
+    assert kept(mixed) == answers
+
+
 def test_repeats_compare_stripped_text_exactly() -> None:
-    same = [seg(" Thanks."), seg("Thanks. "), seg("Thanks.")]
+    same = [seg(" Thanks.", logprob=WEAK), seg("Thanks. ", logprob=WEAK), seg("Thanks.", logprob=WEAK)]
     assert kept(same) == []
-    different = [seg("Thanks."), seg("thanks."), seg("Thanks")]  # case and punctuation count
+    different = [seg("Thanks.", logprob=WEAK), seg("thanks.", logprob=WEAK), seg("Thanks", logprob=WEAK)]
     assert kept(different) == different
 
 
 def test_repeats_are_counted_per_speaker() -> None:
-    segments = [seg("ok", speaker="s1"), seg("ok", speaker="s1"), seg("ok", speaker="s2")]
+    segments = [seg("ok", speaker="s1", logprob=WEAK), seg("ok", speaker="s1", logprob=WEAK)]
+    segments.append(seg("ok", speaker="s2", logprob=WEAK))
     assert kept(segments) == segments
-    segments.append(seg("ok", speaker="s2"))
-    segments.append(seg("ok", speaker="s2"))
+    segments.append(seg("ok", speaker="s2", logprob=WEAK))
+    segments.append(seg("ok", speaker="s2", logprob=WEAK))
     out = kept(segments)
     assert [s.speaker for s in out] == ["s1", "s1"]
 
 
 def test_repetition_counts_segments_the_score_rules_drop() -> None:
     """The rule counts the call's provider segments, so a repeat dropped by another rule still counts."""
-    segments = [seg("hm", logprob=-0.9), seg("hm"), seg("hm")]
+    segments = [seg("hm", logprob=-0.9), seg("hm", logprob=WEAK), seg("hm", logprob=WEAK)]
     assert kept(segments) == []
 
 
 # ---- missing scores and missing times ----
 
 
-def test_without_scores_only_repetition_runs() -> None:
+def test_without_scores_nothing_is_filtered() -> None:
     short = seg("x", start=0.0, end=0.1)  # very short, but nothing to compare
     assert not fails_scores(short)
     assert kept([short]) == [short]
     repeated = [seg("x", start=i, end=i + 0.1) for i in range(3)]
-    assert kept(repeated) == []
+    assert kept(repeated) == repeated
 
 
 def test_only_one_score_missing_skips_only_its_rules() -> None:

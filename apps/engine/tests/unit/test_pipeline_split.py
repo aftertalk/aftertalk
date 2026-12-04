@@ -288,9 +288,21 @@ async def test_a_long_chain_is_cut_to_its_last_500_characters(fake_speech: FakeS
     sent = by_key(fake_speech)
     text = " ".join(words)
     assert CHAIN_CHARS == 500
-    assert sent[(0, 1)].values("prompt") == [text[-500:]]
-    assert sent[(0, 2)].values("prompt") == [f"{text} c0w1"[-500:]]
+    room = 500 - len("Kenobi ")  # the caller's prompt is a fixed prefix; only the text before it is cut
+    assert sent[(0, 1)].values("prompt") == [f"Kenobi {text[-room:].strip()}"]
+    assert sent[(0, 2)].values("prompt") == [f"Kenobi {f'{text} c0w1'[-room:].strip()}"]
     assert sent[(1, 1)].values("prompt") == ["Kenobi c1w0"]
+    for seen in fake_speech.seen:
+        (value,) = seen.values("prompt")
+        assert value.startswith("Kenobi") and len(value) <= CHAIN_CHARS
+
+
+async def test_filler_the_score_rules_drop_is_not_fed_into_the_chain(fake_speech: FakeSpeech, chained: Path) -> None:
+    serve(fake_speech, answer_with({(0, 0): timed(("Dziękuję.", 0.0, 0.4), logprob=-0.9)}))
+    await run(fake_speech, chained, split(language="pl", prompt="Kenobi"))
+    sent = by_key(fake_speech)
+    assert sent[(0, 1)].values("prompt") == ["Kenobi"]
+    assert sent[(0, 2)].values("prompt") == ["Kenobi c0w1"]
 
 
 # ---- language ----
@@ -453,16 +465,25 @@ async def test_words_that_start_together_put_channel_zero_first(fake_speech: Fak
 # ---- hallucination filter ----
 
 
-async def test_a_segment_repeated_three_times_by_one_speaker_is_dropped(
+async def test_a_segment_repeated_three_times_by_one_speaker_is_dropped_when_weak(
     fake_speech: FakeSpeech, tmp_path: Path
 ) -> None:
     path = call(tmp_path / "rep.wav", [(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)], [(6.0, 7.0)], seconds=8.0)
-    thanks = reply(["Dziękuję."])
+    thanks = timed(("Dziękuję.", 0.0, 0.9), logprob=-0.35)
     serve(fake_speech, answer_with({(0, 0): thanks, (0, 1): thanks, (0, 2): thanks, (1, 0): reply(["Dzień", "dobry"])}))
     result = await run(fake_speech, path)
     assert result.dropped_segments == 3
     assert [(s.speaker, s.text) for s in result.transcript.segments] == [("s2", "Dzień dobry")]
     assert result.transcript.text == "Dzień dobry"
+
+
+async def test_a_confident_answer_repeated_three_times_is_kept(fake_speech: FakeSpeech, tmp_path: Path) -> None:
+    path = call(tmp_path / "rep.wav", [(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)], [(6.0, 7.0)], seconds=8.0)
+    yes = timed(("Tak.", 0.0, 0.9), logprob=-0.1)
+    serve(fake_speech, answer_with({(0, 0): yes, (0, 1): yes, (0, 2): yes, (1, 0): reply(["Zgoda?"])}))
+    result = await run(fake_speech, path)
+    assert result.dropped_segments == 0
+    assert " ".join(s.text for s in result.transcript.segments if s.speaker == "s1").split() == ["Tak."] * 3
 
 
 async def test_the_same_text_three_times_across_two_speakers_is_kept(fake_speech: FakeSpeech, tmp_path: Path) -> None:
@@ -516,14 +537,19 @@ async def test_split_require_times_is_checked_on_each_channel(fake_speech: FakeS
     assert (1, 1) not in keys(fake_speech)
 
 
-async def test_split_require_times_checks_only_the_first_answer_with_text(
-    fake_speech: FakeSpeech, chained: Path
-) -> None:
-    # Channel 0: timed, then untimed (not checked). Channel 1: no text (not checked), then timed.
-    serve(fake_speech, answer_with({(0, 1): text_only("later"), (1, 0): empty()}))
+async def test_split_require_times_checks_every_answer_with_text(fake_speech: FakeSpeech, chained: Path) -> None:
+    # Channel 0: timed, then untimed: the adapter may drop to a form without times mid-run.
+    serve(fake_speech, answer_with({(0, 1): text_only("later")}))
+    with pytest.raises(TimesUnavailable):
+        await run(fake_speech, chained, split(language="pl", require_times=True, concurrency=1))
+    assert (0, 2) not in keys(fake_speech)
+
+
+async def test_split_require_times_ignores_answers_without_text(fake_speech: FakeSpeech, chained: Path) -> None:
+    serve(fake_speech, answer_with({(1, 0): empty()}))
     result = await run(fake_speech, chained, split(language="pl", require_times=True))
     assert len(fake_speech.seen) == 5
-    assert "later" in result.transcript.text
+    assert "c1w1" in result.transcript.text
 
 
 # ---- options ----
@@ -726,13 +752,13 @@ async def test_a_long_callers_prompt_is_cut_to_its_last_500_characters_everywher
     fake_speech: FakeSpeech, six: Path
 ) -> None:
     prompt = "  " + " ".join(f"term{i:03d}" for i in range(100)) + "  "  # 799 characters stripped
-    expected = prompt.strip()[-CHAIN_CHARS:]
+    expected = prompt.strip()[-CHAIN_CHARS:].strip()
     serve(fake_speech)
     await run(fake_speech, six, split(prompt=prompt))
     sent = by_key(fake_speech)
     assert fake_speech.seen[0].values("prompt") == [expected]  # the probe
     assert sent[(0, 0)].values("prompt") == [expected]  # channel 0's chain starts from it
-    assert sent[(1, 1)].values("prompt") == [f"{expected} c1w0"[-CHAIN_CHARS:]]
+    assert sent[(1, 1)].values("prompt") == [expected]  # no room left for the channel's text
     for seen in fake_speech.seen:
         (value,) = seen.values("prompt")
         assert len(value) <= CHAIN_CHARS

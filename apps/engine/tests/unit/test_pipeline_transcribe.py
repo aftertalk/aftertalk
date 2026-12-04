@@ -236,10 +236,12 @@ async def test_require_times_fails_on_the_first_window_with_text_and_no_times(
     assert usage is not None and usage.step == "transcribe" and usage.requests == 2
 
 
-async def test_require_times_checks_only_the_first_window_with_text(fake_speech: FakeSpeech, twelve: Path) -> None:
+async def test_require_times_checks_every_window_with_text(fake_speech: FakeSpeech, twelve: Path) -> None:
+    # The adapter may drop to a form without times mid-run: a later untimed window fails too, before the rest is paid.
     fake_speech.forced = [reply(["one"]), reply(["two"], shape="text"), reply(["three"])]
-    result = await run(fake_speech, twelve, TranscribeOptions(require_times=True), window=5.0)
-    assert result.transcript.text == "one two three" and len(fake_speech.seen) == 3
+    with pytest.raises(TimesUnavailable):
+        await run(fake_speech, twelve, TranscribeOptions(require_times=True), window=5.0)
+    assert len(fake_speech.seen) == 2
 
 
 # ---- the request form the server accepted ----

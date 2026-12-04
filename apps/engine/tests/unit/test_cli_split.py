@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from audio_tools import make_tone
-from fake_speech import FakeSpeech, reply
+from fake_speech import FakeSpeech, Forced, reply
 from typer.testing import CliRunner
 
 from aftertalk.audio.decode import SAMPLE_RATE
@@ -152,7 +152,12 @@ def test_split_reports_dropped_segments(
     stub = StubDetector([(0.0, 0.5), (1.0, 1.5), (2.0, 2.5)], [])
     monkeypatch.setattr("aftertalk.audio.vad.silero_available", lambda: True)
     monkeypatch.setattr("aftertalk.pipeline.transcribe.load_detector", lambda: stub)
-    fake_speech.forced = [reply(["Dziękuję."], step=0.4) for _ in range(3)]  # the same text three times: dropped
+    weak = {
+        "text": "Dziękuję.",
+        "language": "polish",
+        "segments": [{"start": 0.0, "end": 0.4, "text": " Dziękuję.", "avg_logprob": -0.35}],
+    }
+    fake_speech.forced = [Forced(200, json.dumps(weak)) for _ in range(3)]  # the same weak text three times: dropped
     result = invoke(
         setup(tmp_path, fake_speech.base_url), "transcribe", str(stereo), "--channels", "split", "-f", "json"
     )
@@ -169,7 +174,7 @@ def test_split_on_a_mono_file_is_mixed_with_a_warning(
     mono = make_tone(tmp_path / "mono.wav", seconds=3.0, channels=1)
     result = invoke(setup(tmp_path, fake_speech.base_url), "transcribe", str(mono), "--channels", "split", "-f", "json")
     assert result.exit_code == 0, result.output
-    assert "the file does not have two channels; it was transcribed as one mixed track" in result.stderr
+    assert "the file has 1 channel(s); it was transcribed as one mixed track" in result.stderr
     transcript = json.loads(result.stdout)["transcript"]
     assert transcript["source"]["channel_mode"] == "mix" and detector.calls == 0
     assert [s["id"] for s in transcript["speakers"]] == ["s1"]

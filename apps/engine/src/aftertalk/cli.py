@@ -408,7 +408,7 @@ def transcribe(
     own.
     """
     from aftertalk.audio.decode import probe_duration
-    from aftertalk.audio.vad import INSTALL_HINT, silero_available
+    from aftertalk.audio.vad import INSTALL_HINT, AudioExtraMissing
     from aftertalk.models.errors import EngineError
     from aftertalk.pipeline import TimesUnavailable, TranscribeOptions
     from aftertalk.providers.speech.languages import normalize_language
@@ -439,9 +439,6 @@ def transcribe(
         if len(set(role_list)) != 2:
             typer.echo("--roles: at most one speaker per role", err=True)
             raise typer.Exit(2)
-    if split and not silero_available():
-        typer.echo(f"--channels split needs voice detection: {INSTALL_HINT}", err=True)
-        raise typer.Exit(2)
     profile = _profile(connections)
     conn = _speech_connection(connections, profile)
     diarization = profile.diarization if diarize is not False else None
@@ -466,6 +463,9 @@ def transcribe(
         result = asyncio.run(_transcribe(conn, audio_file, options, block_private, seconds, diarization))
     except TimesUnavailable:
         no_times = True
+    except AudioExtraMissing:  # known only once the file turns out to have two channels
+        typer.echo(f"--channels split on a two-channel file needs voice detection: {INSTALL_HINT}", err=True)
+        raise typer.Exit(2) from None
     except Exception as exc:
         failure = _failure(exc)
     if no_times:
@@ -489,7 +489,9 @@ def transcribe(
     diarized = source is not None and source.diarized
     if split and source is not None and source.channel_mode == "mix":
         how = " and its speakers identified by diarization" if diarized else ""
-        typer.echo(f"the file does not have two channels; it was transcribed as one mixed track{how}", err=True)
+        count = source.channels
+        has = f"has {count} channel(s)" if count is not None else "does not have two channels"
+        typer.echo(f"the file {has}; it was transcribed as one mixed track{how}", err=True)
     elif diarized and source is not None and source.channels == 2:
         typer.echo(
             "the file has two channels: --channels split gives one speaker per channel without diarization", err=True

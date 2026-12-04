@@ -169,3 +169,18 @@ def test_the_loaded_detector_passes_its_stop_event(monkeypatch: pytest.MonkeyPat
     stop.set()
     with pytest.raises(vad.DetectionStopped):
         vad.load_detector()(np.zeros(SAMPLE_RATE, dtype=np.int16), 300.0, stop)
+
+
+def test_a_run_waiting_for_the_model_stops_at_its_stop_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    reports = _reporting_silero(monkeypatch)
+    monkeypatch.setattr(vad, "LOCK_POLL_SECONDS", 0.01)
+    stop = threading.Event()
+    stop.set()
+    assert vad._LOCK.acquire(timeout=1)  # another job holds the model
+    try:
+        with pytest.raises(vad.DetectionStopped):
+            vad.detect_speech(np.zeros(SAMPLE_RATE, dtype=np.int16), stop=stop)
+    finally:
+        vad._LOCK.release()
+    assert reports == []
+    assert vad.detect_speech(np.zeros(SAMPLE_RATE, dtype=np.int16)) == [(0, 800)]  # the lock was not left taken
