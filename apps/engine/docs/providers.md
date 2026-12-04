@@ -113,9 +113,10 @@ update the table above.
   1. it is shorter than 1 s and its `avg_logprob` is under -0.45;
   2. its `avg_logprob` is under -0.7;
   3. it is shorter than 2 s and its `compression_ratio` is under 0.5;
-  4. the same speaker has the same text (stripped, compared exactly) in 3 or more segments of the call.
-  A provider that sends no scores gets only the repetition rule. The risk: a real short answer such as "tak" said
-  3 or more times by one speaker is dropped. The count is `dropped_segments` in `--format json` output and a line on
+  4. the same speaker has the same text (stripped, compared exactly) in 3 or more segments of the call, and its
+     `avg_logprob` is under -0.3. A repeat alone is never enough, so a customer who answers "tak" three times keeps
+     the answers; the -0.3 bound is to be checked with real calls.
+  A provider that sends no scores gets no filtering. The count is `dropped_segments` in `--format json` output and a line on
   stderr.
 - Times are seconds from the start of the file, as a player shows them: an mp4 whose audio starts 45 s in has its
   first word at about 45 s (`source.start_offset_seconds`). The lead-in is not padded. Gaps inside the audio stream

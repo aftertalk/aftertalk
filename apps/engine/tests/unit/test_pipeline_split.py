@@ -465,16 +465,25 @@ async def test_words_that_start_together_put_channel_zero_first(fake_speech: Fak
 # ---- hallucination filter ----
 
 
-async def test_a_segment_repeated_three_times_by_one_speaker_is_dropped(
+async def test_a_segment_repeated_three_times_by_one_speaker_is_dropped_when_weak(
     fake_speech: FakeSpeech, tmp_path: Path
 ) -> None:
     path = call(tmp_path / "rep.wav", [(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)], [(6.0, 7.0)], seconds=8.0)
-    thanks = reply(["Dziękuję."])
+    thanks = timed(("Dziękuję.", 0.0, 0.9), logprob=-0.35)
     serve(fake_speech, answer_with({(0, 0): thanks, (0, 1): thanks, (0, 2): thanks, (1, 0): reply(["Dzień", "dobry"])}))
     result = await run(fake_speech, path)
     assert result.dropped_segments == 3
     assert [(s.speaker, s.text) for s in result.transcript.segments] == [("s2", "Dzień dobry")]
     assert result.transcript.text == "Dzień dobry"
+
+
+async def test_a_confident_answer_repeated_three_times_is_kept(fake_speech: FakeSpeech, tmp_path: Path) -> None:
+    path = call(tmp_path / "rep.wav", [(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)], [(6.0, 7.0)], seconds=8.0)
+    yes = timed(("Tak.", 0.0, 0.9), logprob=-0.1)
+    serve(fake_speech, answer_with({(0, 0): yes, (0, 1): yes, (0, 2): yes, (1, 0): reply(["Zgoda?"])}))
+    result = await run(fake_speech, path)
+    assert result.dropped_segments == 0
+    assert " ".join(s.text for s in result.transcript.segments if s.speaker == "s1").split() == ["Tak."] * 3
 
 
 async def test_the_same_text_three_times_across_two_speakers_is_kept(fake_speech: FakeSpeech, tmp_path: Path) -> None:
