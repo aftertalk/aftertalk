@@ -175,7 +175,8 @@ update the table above.
   cue is at least 1 s long. With 2 or more speakers a cue starts with the speaker (`<v Label>` in VTT, "Label: " in
   SRT).
 - Usage has one entry per step: `decode`, `vad` (split only), `transcribe`, `diarize` (only when a request went to
-  pyannote.ai). A run that fails carries the usage of the one step that failed, so the other side's spend is not in it.
+  pyannote.ai). A run that fails carries the usage of the step that failed, and (in the library, not yet in `--json`)
+  every step's usage so far, so the paid transcription is not lost when diarization fails.
 - Diarization (mixed audio with a `diarization:` connection; a real `--channels split` never diarizes, but split's
   fallback to mix on a file without two channels does):
   - A request that sends no audio checks the key before the first speech window. The whole mixed track is uploaded

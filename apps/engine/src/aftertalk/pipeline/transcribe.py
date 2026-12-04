@@ -202,6 +202,17 @@ class _State:
     step: Step = "decode"
     totals: _Totals = field(default_factory=_Totals)
     diarizer: DiarizationProvider | None = None
+    done: list[StepUsage] = field(default_factory=list)  # the run's usage list: the steps finished so far
+
+    def steps(self) -> list[StepUsage]:
+        """Every step's usage so far, in order, for a failed run: the paid transcription is not lost when diarization
+        fails, nor a created diarization job when a window fails."""
+        out = list(self.done)
+        if self.totals.started and not any(u.step == "transcribe" for u in out):
+            out.append(self.totals.usage())
+        if self.diarizer is not None and self.diarizer.usage().attempts and not any(u.step == "diarize" for u in out):
+            out.append(self.diarizer.usage())
+        return out
 
     def usage(self) -> StepUsage | None:
         """What a failure reports: the running step's usage (transcribe, or diarize once only it is left)."""
@@ -422,6 +433,8 @@ async def transcribe_file(
     # Raised outside the except block: nothing is chained to it. Its traceback is dropped, so the frames that held
     # the decoded audio are gone and a temp file Windows would not delete while mapped can be deleted now.
     error = error.with_traceback(None)
+    if isinstance(error, EngineError):
+        error.steps = state.steps()
     code = _log_code(error)
     log("info", "transcribe failed", step=state.step, error_code=code, duration_ms=_ms_since(started))
     retry_removals()
@@ -463,6 +476,7 @@ async def _run(
             if unreadable or sha is None:
                 raise EngineError("audio_unreadable")
             usage = [StepUsage(step="decode", duration_ms=_ms_since(decode_started))]
+            state.done = usage  # the same list: vad is appended to it
             emit(PipelineEvent("decode", "finished", audio_seconds=audio.duration_seconds))
             name = path.name if "/" not in path.name and "\\" not in path.name else None
             run = _Run(speech, options, deadline, state, emit, audio, _language(options), diarizer)

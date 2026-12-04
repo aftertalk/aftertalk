@@ -230,6 +230,9 @@ async def test_a_failed_job_fails_the_run_with_the_diarize_usage(
     err = await fails(fake_speech, fake_pyannote, four)
     assert err.code == "provider_bad_response"
     assert err.usage is not None and err.usage.step == "diarize" and err.usage.audio_seconds == 4.0
+    # The paid transcription is not lost: every step's usage travels on the error.
+    assert [u.step for u in err.steps] == ["decode", "transcribe", "diarize"]
+    assert err.steps[1].requests == 1 and err.steps[1].audio_seconds == 4.0
 
 
 async def test_a_diarize_failure_stops_the_windows(
@@ -253,6 +256,8 @@ async def test_a_window_failure_after_the_gate_cancels_diarization(
     err = await fails(fake_speech, fake_pyannote, path, window=2.0, poll_interval=0.01)
     assert err.code == "provider_unreachable" and err.usage is not None and err.usage.step == "transcribe"
     assert len(fake_pyannote.jobs) == 1  # the job was created: it may still be billed (documented)
+    assert [u.step for u in err.steps] == ["decode", "transcribe", "diarize"]
+    assert err.steps[2].audio_seconds == 6.0  # the created job is reported
 
 
 async def test_the_deadline_while_only_polling_reports_the_diarize_usage(
@@ -263,6 +268,7 @@ async def test_the_deadline_while_only_polling_reports_the_diarize_usage(
     err = await fails(fake_speech, fake_pyannote, four, limits=JobLimits(timeout_seconds=3), poll_interval=0.05)
     assert err.code == "limit_exceeded"
     assert err.usage is not None and err.usage.step == "diarize" and err.usage.audio_seconds == 4.0
+    assert [u.step for u in err.steps] == ["decode", "transcribe", "diarize"]
 
 
 async def test_events(fake_speech: FakeSpeech, fake_pyannote: FakePyannote, four: Path) -> None:
@@ -434,3 +440,13 @@ async def test_a_later_silent_window_does_not_stop_diarization(
     fake_pyannote.output = segments((0.0, 0.6, "A"), (0.6, 4.0, "B"))
     result = await run(fake_speech, fake_pyannote, path, window=2.0, limits=JobLimits(timeout_seconds=20))
     assert result.diarization_skipped is None and result.transcript.source.diarized  # type: ignore[union-attr]
+
+
+async def test_a_failure_before_any_request_reports_only_the_steps_that_ran(
+    fake_speech: FakeSpeech, fake_pyannote: FakePyannote, four: Path
+) -> None:
+    fake_pyannote.forced["media"] = [PForced(401, PYANNOTE_MARKER)]  # the key check, before window 1
+    err = await fails(fake_speech, fake_pyannote, four)
+    assert err.code == "provider_auth" and fake_speech.seen == []
+    assert [u.step for u in err.steps][0] == "decode"
+    assert all(u.requests == 0 or u.step == "diarize" for u in err.steps)
