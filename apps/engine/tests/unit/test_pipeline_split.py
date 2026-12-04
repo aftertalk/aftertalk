@@ -904,3 +904,14 @@ async def test_split_times_and_duration_include_the_start_offset(fake_speech: Fa
     assert t.source is not None and t.source.start_offset_seconds == pytest.approx(10.0, abs=0.001)
     assert [(s.speaker, s.start, s.end) for s in t.segments] == [("s2", 10.5, 10.7), ("s1", 11.1, 11.4)]
     assert t.duration_seconds == pytest.approx(13.0, abs=0.001)  # the offset plus the decoded 3 s
+
+
+def test_a_failed_run_is_logged_with_its_own_code() -> None:
+    from aftertalk.audio.vad import AudioExtraMissing
+    from aftertalk.models.errors import EngineError
+    from aftertalk.pipeline.transcribe import _log_code
+
+    assert _log_code(EngineError("provider_auth")) == "provider_auth"
+    assert _log_code(TimesUnavailable()) == "times_unavailable"  # the provider sent no times: not our bug
+    assert _log_code(AudioExtraMissing("x")) == "audio_extra_missing"
+    assert _log_code(RuntimeError("x")) == "internal"

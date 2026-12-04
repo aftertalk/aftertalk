@@ -97,12 +97,14 @@ update the table above.
 - `--channels mix` (default) mixes all channels to mono. `--channels split` gives one speaker per channel of a
   two-channel file; any other file is mixed, with a warning. Only the first audio stream is read; files with several
   audio tracks are not handled. Split needs the `[audio]` extra (`pip install 'aftertalk[audio]'`, or
-  `uv sync --project apps/engine --extra audio`); without it the command exits 2.
+  `uv sync --project apps/engine --extra audio`); without it a two-channel file exits 2 (a file that is mixed
+  does not need it).
 - Split sends one request per speech segment (Silero: threshold 0.4, 250 ms minimum speech, 800 ms minimum silence,
   longest segment 5 min, or less when the upload limit holds less audio; a longer segment is cut into equal pieces,
   and an upload limit under 2 s of audio is `audio_too_long`). That can be hundreds of requests for a 30-minute call, so rate limits matter: at 20
   requests a minute, about 15 minutes. The two channels run in parallel; the windows of one channel run in order.
-  Each request's prompt is the last 500 characters of the same channel's text, starting from `--prompt`.
+  Each request's prompt is `--prompt` as a fixed prefix, then the end of the same channel's text so far, 500
+  characters in all; segments the filter's score rules would drop are left out of it.
 - A "fake stereo" file (the same audio on both channels) transcribed with split gives every sentence twice.
 - Audio shorter than 0.1 s is `audio_unreadable` before any request. A relative path with a colon
   ("meeting: monday.wav") works.
@@ -155,8 +157,8 @@ update the table above.
 - On Windows a temp file that is still mapped cannot be deleted at once; it is deleted at the end of the run.
   Windows remains unsupported.
 - Subtitles need timestamps. `aftertalk transcribe --format vtt` or `--format srt` fails early when the
-  provider returns no times (`timing: none`, for example `gpt-4o-transcribe`): the first answer with text stops the run
-  (per channel for split), so the rest is not paid for. The command exits 1 and writes nothing. Segment times are
+  provider returns no times (`timing: none`, for example `gpt-4o-transcribe`): any answer with text and no times stops
+  the run, so the rest is not paid for. The command exits 1 and writes nothing. Segment times are
   enough; word times are not needed. Check the
   `timestamps:` value (`timing` in `--json` output) of `providers test --kind speech` first, or use
   `--format json --output <file>`, which is never refused for lack of times.
