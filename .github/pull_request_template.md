@@ -23,7 +23,6 @@ CI also runs `next build` and the full stack with `docker compose -f docker-comp
 - [ ] No commercial code; no edits to the `apps/web/ee/` stubs or `apps/web/app/(ee)/`
 - [ ] Logs only through `lib/log.ts` / `logging.py`; no transcript text, keys or personal data
 - [ ] English first; Polish strings added for any new UI text (#90)
-- [ ] No AI `Co-Authored-By` lines or "Generated with" footers
 
 ## Not in this PR
 
