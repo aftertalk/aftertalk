@@ -1,36 +1,94 @@
-# Aftertalk
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
+    <img src=".github/assets/logo-light.svg" alt="Aftertalk" width="280">
+  </picture>
+</p>
 
-Self-hosted call analysis for support and contact-centre teams: upload a
-recording, get a transcript with personal data redacted, a summary, a call
-reason and a scorecard, with every quote located in the transcript.
+<p align="center">
+  <b>Open-source call QA for support and contact-centre teams.</b><br>
+  Transcripts, redaction and scorecards on your own server, with your own models.
+</p>
 
-Status: pre-release. The services start and answer health checks; no
-features yet.
+<p align="center">
+  <a href="https://aftertalk.co">Website</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-blue.svg" alt="Licence: AGPL-3.0"></a>
+  <a href="https://github.com/aftertalk/aftertalk/actions/workflows/ci.yml"><img src="https://github.com/aftertalk/aftertalk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+</p>
+
+<!-- At release, add here, full width, before the first heading:
+     1. a "latest release" badge next to the two above;
+     2. one product screenshot of a call page, light and dark, in the same
+        <picture> pattern as the logo (.github/assets/call-light.png and
+        call-dark.png);
+     3. optionally a link to a short demo video.
+     Then remove the status note below. -->
+
+Upload a call recording and get a transcript with personal data redacted, a
+summary, the call reason and a filled-in scorecard. Aftertalk runs on your
+own server; recordings and transcripts stay in your database.
+
+> **Status: pre-release.** On `main` you can sign in, set up, add providers
+> and upload a call. Processing (transcript, redaction, scorecard) is being
+> merged, so the features below describe the first release. There are no
+> published images yet: the quickstart works from that release on. Until
+> then, run from source (see [Development](#development)).
+
+## Features
+
+- **Transcript with speakers.** Stereo recordings give one speaker per
+  channel; mono recordings are split by a speaker-separation provider.
+- **Personal data redacted.** Names, phone numbers, addresses and similar
+  data are detected and masked before the text is sent to the language
+  model. Detection is automatic and can miss a name. Every time someone
+  opens the original text or audio, it is logged.
+- **Your scorecard.** Write your own questions and criteria; each call is
+  answered against them.
+- **Quotes you can check.** Every claim in a summary or a scorecard answer
+  points to the place in the transcript it came from. A quote that cannot be
+  found there is marked unverified and its text is not shown.
+- **Summary, call reason and action items** for each call, with your own
+  list of call reasons.
+- **English and Polish** user interface. Calls can be in any language your
+  speech model supports.
+- **Your data stays yours.** Export a project's calls as JSON, and use the
+  command line to transcribe a file or test a provider.
 
 ## Quickstart
 
-> **No release yet.** The prebuilt images that `docker-compose.yml` uses are
-> published with the first release. Until then, run from source with
-> `docker-compose.dev.yml` (see Development below).
-
-Once released:
+You need Docker. No GPU is needed.
 
 ```sh
-cp .env.example .env   # replace every change-me
+git clone https://github.com/aftertalk/aftertalk.git && cd aftertalk
+cp .env.example .env   # replace every change-me; generate secrets with: openssl rand -base64 32
 docker compose up -d
 ```
 
-Open http://localhost:3000. You need Docker and nothing else: the web app
-and the engine run from prebuilt images.
+Open http://localhost:3000. The first visit opens `/setup`, which asks for a
+one-time setup token printed in the web log (`docker compose logs web`) and
+creates the owner account, the organisation and a first project. Then add
+your speech and language-model connections in the settings and upload a
+call.
 
-**First start.** The first visit opens `/setup`. It asks for a one-time
-setup token, printed in the web log (`docker compose logs web`), and creates
-the owner account, an organization and a first project. The open-source
-edition has one organization with one owner; more users, roles and
-invitations are part of the commercial edition.
+Before you use it for real:
 
-**Locked out.** There is no email, so a forgotten password is reset on the
-server. The operator runs:
+- **HTTPS.** Put a reverse proxy in front of the web service and set
+  `TRUSTED_PROXIES`. There is a Caddy example in
+  [docker/Caddyfile.example](docker/Caddyfile.example).
+- **Backups.** Everything is in two Docker volumes: `pgdata` (the database)
+  and `data` (audio and cache). Keep a copy of `SECRETS_KEY` too; without it
+  the stored provider keys cannot be read.
+
+<details>
+<summary>Locked out?</summary>
+
+Aftertalk sends no email, so a forgotten password is reset on the server:
 
 ```sh
 docker compose exec web node reset-owner.js [--email you@example.com] [--reset-2fa]
@@ -39,9 +97,52 @@ docker compose exec web node reset-owner.js [--email you@example.com] [--reset-2
 It prints a reset link, signs the user out everywhere and, with
 `--reset-2fa`, turns their two-factor authentication off.
 
+</details>
+
+## Bring your own models
+
+Aftertalk ships no language or speech models and no keys. You connect
+providers in the UI; keys are stored encrypted and sent to the engine only
+with each job.
+
+| Step | Works with |
+| --- | --- |
+| Speech to text | Any server with an OpenAI-compatible `/audio/transcriptions` endpoint: OpenAI, Groq, Azure OpenAI, or a local Whisper server (whisper.cpp, Speaches, vLLM, LocalAI) |
+| Language model | Any OpenAI-compatible endpoint: OpenAI, Groq, Azure OpenAI, OpenRouter, LiteLLM, or a local model through Ollama or vLLM |
+| Speaker separation (mono calls) | pyannote.ai |
+
+With a local Whisper server and a local language model, stereo calls are
+processed without any audio or text leaving your server. A model server on
+the Docker host is not `localhost` from inside the engine container; use
+`host.docker.internal` or add it to the compose network.
+
+Servers expected to work, and what has been tested so far, are listed in
+[apps/engine/docs/providers.md](apps/engine/docs/providers.md).
+
+## Open source and commercial
+
+Everything needed to process and review calls is in this repository, for one
+organisation with one owner.
+
+| | Open source (this repository) | Commercial |
+| --- | --- | --- |
+| Upload, transcription, redaction | ✓ | ✓ |
+| Summaries, call reasons, scorecards, verified quotes | ✓ | ✓ |
+| Your own providers and keys | ✓ | ✓ |
+| JSON export and command line | ✓ | ✓ |
+| Organisations and users | One organisation, one owner | Many, with roles and invitations |
+| SSO and organisation audit log | | ✓ |
+| Public API and webhooks | | ✓ |
+| Phone-system integrations | | ✓ |
+| Insights across calls | | ✓ |
+| Hosting | You run it | We run it |
+
+The commercial edition and the hosted service are at
+[aftertalk.co](https://aftertalk.co).
+
 ## Development
 
-Needs Node 24 with corepack, Python 3.13 and uv, and Docker.
+Needs Node 24 with corepack, Python 3.13 with uv, and Docker.
 
 ```sh
 corepack enable && pnpm install
@@ -50,118 +151,29 @@ pnpm --filter web test        # Jest, against the dev Postgres on 127.0.0.1:5433
 uv run --project apps/engine pytest apps/engine
 ```
 
-## Open source and commercial
+The app is then at http://localhost:3000. How the two services fit together
+is in [docs/architecture.md](docs/architecture.md).
 
-Everything needed to process and review calls is here: upload, transcription,
-redaction of personal data, summaries, call reasons, scorecards and projects,
-for one organization with one owner. The commercial version adds more
-organizations and users with roles and invitations, SSO, an audit log, a
-public API, webhooks, phone-system integrations, cross-call insights and
-hosting.
+## Support
 
-Self-hosting, provider and privacy guides will live in `docs/` (not written
-yet).
+Questions and bug reports go to
+[GitHub issues](https://github.com/aftertalk/aftertalk/issues). The
+open-source edition comes without a support commitment.
 
-## How it works: web and engine
+## Contributing
 
-Aftertalk is two services and a database. The rule that decides where code
-goes: **web owns all state, the engine owns all audio and AI work.** The
-engine has no database and keeps nothing it cannot rebuild.
-
-```text
-                 browser
-                    │  HTTPS (Caddy or another proxy in front)
-                    ▼
-┌───────────────────────────────────────────┐
-│ web  (Next.js, Node)                      │
-│  • pages and server actions               │
-│  • Better Auth (login, 2FA, sessions)     │
-│  • Drizzle: the only DB reader and writer │
-│  • tick every 10 s: stall check, dispatch │
-│  • upload: streams audio to /data/audio   │
-│  • /internal/jobs/:id/result, /progress   │
-└──────┬──────────────▲──────────┬──────────┘
-       │ SQL          │ result   │ POST /jobs (202)
-       ▼              │ (HMAC)   ▼ POST /providers/test
-┌──────────────┐   ┌──┴───────────────────┐
-│ postgres     │   │ engine (FastAPI)     │───► speech, diarization and
-│  auth, app   │   │ no DB; file cache    │     LLM providers (own keys)
-└──────────────┘   └──────────┬───────────┘
-                              │
-        web ── rw ──►  volume /data  ◄── rw ── engine
-                       audio/  cache/
-```
-
-### Web (`apps/web`, Next.js)
-
-Everything a user sees and everything that is stored.
-
-- **UI**: all pages, in Polish and English.
-- **Accounts and access**: Better Auth (password, 2FA, sessions); one organisation
-  with one owner, and projects. The role checks stay in the code for the
-  commercial version. Every server action
-  and route checks access in `lib/access.ts`.
-- **Database**: the only reader and writer of Postgres (Drizzle). Calls,
-  transcripts, analyses, quotes, templates, taxonomies and the log of who
-  opened original (unredacted) text or audio live here.
-- **Uploads**: streams the audio file to `/data/audio/{call_id}` and hashes it.
-- **Job queue**: a `jobs` table and an in-process timer that runs every
-  10 seconds. It sends queued jobs to the engine (at most
-  `ENGINE_MAX_CONCURRENT_JOBS` at once), marks jobs that stopped sending
-  progress as stalled, retries failed attempts (3 attempts, waits of 1 and
-  10 minutes), and once an hour deletes data past its retention period.
-- **Providers**: organisation admins add provider connections in the UI.
-  API keys are stored encrypted with `SECRETS_KEY`; web decrypts a key only
-  to put it in a job request.
-- **Results**: receives the engine's signed result callback, checks it, and
-  writes the whole result in one transaction.
-
-### Engine (`apps/engine`, Python)
-
-Stateless processing: one job in, one result out. Python because the audio
-and model libraries (PyAV, torch, Silero, GLiNER) live there.
-
-- **API**: `POST /jobs` (signed; answers 202 and works in the background),
-  `POST /providers/test`, `GET /healthz`.
-- **Pipeline**: decode the audio → detect speech (Silero) → transcribe and
-  separate speakers (the project's speech and diarization providers) → build
-  turns → redact personal data (pattern rules plus the GLiNER name detector)
-  → analyse with the project's LLM (summary, call reason, scorecard, action
-  items) → find every quoted claim in the transcript.
-- **Cache**: transcripts are cached on `/data/cache`, per organisation, so
-  "Process again" does not pay for transcription twice.
-- **Reporting**: posts progress every 30 seconds and the final result to
-  web, signed with `ENGINE_CALLBACK_SECRET`. Provider keys arrive in each
-  job request and are never stored or logged.
-
-### The contract between them
-
-The engine owns the HTTP contract: its OpenAPI schema is exported and web's
-client is generated from it with Orval, so a mismatch fails CI. Both
-services share the `/data` volume and run as UID 1000, so they must run on
-the same host. Only web is published on a port; the engine and Postgres are
-on the internal Docker network.
-
-## Layout (monorepo)
-
-```
-apps/web/         Next.js app: UI, login, all database work, job queue
-apps/web/ee/      Extension stubs the commercial fork replaces
-apps/engine/      Python engine: stateless processing over HTTP
-docker/           Dockerfiles and the Caddy example
-docs/             Self-hosting, provider and privacy guides
-samples/          Consented sample calls
-tests/            End-to-end tests and fake providers
-```
-
-Commercial features live in a separate private repository that merges this
-one. Code for them goes only under `apps/web/ee/` and `apps/web/app/(ee)/`.
+Issues and pull requests are welcome. Your first pull request asks you to
+sign the [contributor licence agreement](CLA.md) with one comment. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 
-Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
+Report vulnerabilities privately, not in a public issue. See
+[SECURITY.md](SECURITY.md).
 
-## License
+## Licence
 
-[AGPL-3.0](LICENSE). Pull requests are welcome; the first one asks you to sign
-the [contributor licence agreement](CLA.md). See [CONTRIBUTING.md](CONTRIBUTING.md).
+[AGPL-3.0](LICENSE). If you change Aftertalk and let other people use your
+version over a network, the AGPL asks you to offer them your source code.
+Commercial features are not in this repository and are licensed separately;
+see [aftertalk.co](https://aftertalk.co).
