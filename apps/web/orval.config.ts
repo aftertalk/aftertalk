@@ -13,4 +13,14 @@ export default defineConfig({
       clean: true,
     },
   },
+  // zod schemas for the same schema, written after the client (which cleans the folder first).
+  engineZod: {
+    input: { target: '../engine/openapi.json' },
+    output: {
+      mode: 'single',
+      client: 'zod',
+      target: 'lib/engine/generated/zod.ts',
+      schemas: { path: 'lib/engine/generated/schemas', type: 'zod' },
+    },
+  },
 });

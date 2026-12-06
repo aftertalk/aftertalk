@@ -19,6 +19,11 @@ uv run --project apps/engine ruff format apps/engine
 ENGINE_CALLBACK_SECRET=dev uv run --project apps/engine --extra server aftertalk serve
 ```
 
+`POST /jobs` answers 503 until a pipeline is wired to jobs (phase 4). For development set
+`ENGINE_STUB_PIPELINE=1`: every job then sends heartbeats and returns the fixed result in
+`assets/fixed-result.json`, without reading audio or calling a provider. `src/aftertalk/api/README.md`
+describes the routes, the signature and the callbacks.
+
 Or the whole stack: `docker compose -f docker-compose.dev.yml up -d --build`.
 
 ## Layout
@@ -27,11 +32,11 @@ Or the whole stack: `docker compose -f docker-compose.dev.yml up -d --build`.
 src/aftertalk/
   cli.py       the `aftertalk` command (Typer)
   audio/       decode, cut into windows, encode for providers (PyAV)
-  assets/      bundled test clip (test-2s.wav)
+  assets/      bundled test clip (test-2s.wav), the stub's result (fixed-result.json)
   render.py    a transcript as text, WebVTT or SRT
   models/      data models and error codes shared with web (through openapi.json)
   config/      the CLI connections file (~/.aftertalk/connections.yaml)
-  api/         HTTP: app, job contract (OpenAPI), signing and callbacks
+  api/         HTTP: app, job contract (OpenAPI), signing and callbacks, running jobs, stub pipeline
   pipeline/    a file to a transcript: windows, stitching, turns
   steps/       reserved for analyses and quotes (empty)
   providers/   speech, diarization and LLM adapters
@@ -41,7 +46,7 @@ src/aftertalk/
 scripts/       export_openapi.py, make_test_audio.py
 docs/          providers.md: which speech and LLM servers work
 tests/unit/    one test file per module
-tests/contract/ committed openapi.json must match the code
+tests/contract/ committed openapi.json must match the code; request and result round trip
 openapi.json   generated; web's client is built from it
 ```
 

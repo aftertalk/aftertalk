@@ -187,6 +187,11 @@ export interface CallDetail extends Call {
   canPlayAudio: boolean;
   /** May delete the call (project admin). */
   canDelete: boolean;
+  /**
+   * Set when this user may start a new run now (project editor, no job queued or running): the
+   * languages the dialog offers and the one a previous run forced.
+   */
+  reprocess: { allowedLanguages: string[]; forcedLanguage: string | null } | null;
   /** May see who opened the original text or audio (organisation admin). */
   canSeeAccessLog: boolean;
   /** False when the file had one channel and the project had no diarization provider. */

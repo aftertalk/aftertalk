@@ -479,6 +479,21 @@
       "export": "Export",
       "exportHint": "Download the calls in this list as JSON. Text is always redacted."
     },
+    "reprocess": {
+      "action": "Process again",
+      "title": "Process this call again?",
+      "description": "The call is transcribed and analysed again with the project's current settings. The current result stays until the new one is ready. Your providers charge for the run.",
+      "language": "Call language",
+      "keepLanguage": "Keep as it is",
+      "keepForced": "Keep {language}",
+      "languageHint": "Pick a language when the call was detected in the wrong one. It is used for this call from now on.",
+      "confirm": "Process again",
+      "starting": "Starting…",
+      "started": "The call is in the queue",
+      "failed": "Couldn't start processing",
+      "alreadyRunning": "This call is already being processed.",
+      "languageNotAllowed": "This project does not allow that language."
+    },
     "table": {
       "call": "Call",
       "tasks": "Tasks",

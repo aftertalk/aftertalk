@@ -15,6 +15,7 @@ import {
   jobs,
   type JobStep,
   piiRanges,
+  projects,
   quotes,
   taxonomies,
   transcripts,
@@ -154,6 +155,7 @@ export async function listCalls(
     left join app.analyses r on r.call_id = c.id and r.kind = 'call_reason' and r.status = 'completed'
     left join app.categories mc on mc.id = c.manual_category_id
     left join app.categories rc on rc.id::text = r.result #>> '{primary,category_path,-1}'
+      and rc.taxonomy_id in (select id from app.taxonomies where project_id = c.project_id)
     where ${listWhere(projectId, filter)}
     order by c.created_at desc, c.id
     limit ${pageSize} offset ${(page - 1) * pageSize}`);
@@ -296,6 +298,8 @@ export type DetailAccess = {
   /** Organisation owner or admin, or the project's member_pii_access is `full`. */
   mayUsePersonalData: boolean;
   canDelete: boolean;
+  /** Project editor or above: may start a new run ("Process again"). */
+  canReprocess: boolean;
   canSeeAccessLog: boolean;
 };
 
@@ -361,6 +365,14 @@ export async function loadTranscript(callId: string, mode: 'redacted' | 'origina
     };
   });
   return { words, ranges, turns, speakers };
+}
+
+async function allowedLanguagesOf(projectId: string): Promise<string[]> {
+  const [project] = await db
+    .select({ allowedLanguages: projects.allowedLanguages })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  return project?.allowedLanguages ?? [];
 }
 
 export async function loadCallDetail(
@@ -558,6 +570,10 @@ export async function loadCallDetail(
     canShowOriginal: access.mayUsePersonalData && !!transcript,
     canPlayAudio: access.mayUsePersonalData && hasResult,
     canDelete: access.canDelete,
+    reprocess:
+      access.canReprocess && !jobRows.some((job) => job.status === 'queued' || job.status === 'sent')
+        ? { allowedLanguages: await allowedLanguagesOf(projectId), forcedLanguage: call.forcedLanguage }
+        : null,
     canSeeAccessLog: access.canSeeAccessLog,
     diarized: !transcript || transcript.speakers.length > 1 || !!request?.settings?.diarization,
   };

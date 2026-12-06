@@ -2,6 +2,7 @@ import os
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,9 +27,12 @@ class Settings(CliSettings):
     """Infrastructure settings, read from the environment. Providers come in each job request."""
 
     data_dir: str = "/data"
-    engine_callback_secret: str
+    engine_callback_secret: str = Field(min_length=16)
     web_url: str = "http://web:3000"
     log_level: Literal["debug", "info", "warning", "error"] = "info"
+    # Answer every job with a fixed result, without reading audio or calling a provider (ENGINE_STUB_PIPELINE).
+    # For development until the pipeline is wired to jobs; without it `POST /jobs` answers 503.
+    engine_stub_pipeline: bool = False
 
 
 def _check_prefixed(cls: type[CliSettings]) -> None:

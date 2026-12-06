@@ -21,17 +21,38 @@ pnpm --filter web format       # prettier
 
 ```
 app/              routes (App Router); app/(ee)/ is reserved for the commercial fork
-app/api/          route handlers (health now; upload, auth and internal job routes later)
+app/api/          route handlers (health, upload, auth, export, audio)
+app/internal/     the engine's two callbacks: /internal/jobs/:id/progress and /result
 components/ui/    shared UI components, copied from the cloud app unchanged
 i18n/             next-intl config; constants.ts holds every message key
 messages/         en.json and pl.json (English is the default)
 ee/               extension stubs the commercial fork replaces; never edit them here
 lib/db/           Postgres pool and Drizzle; schema and migrations from phase 1
+lib/jobs/         the job queue: tick, dispatch, stall check, retry, storing a result
+lib/engine/       signing.ts (HMAC of every request to and from the engine) and the generated client
 lib/log.ts        JSON logs with a fixed set of fields
 lib/format.ts     number, date and duration formatting in the app's language
 env.ts            validated environment variables
 test/             Jest database setup
 ```
+
+## Job queue
+
+A call is processed by a row in `jobs`. `instrumentation.ts` starts a timer that runs
+`lib/jobs/tick.ts` every 10 seconds; an upload, "Process again" and a stored result run it once
+more straight away. A tick does two things:
+
+1. **Stall check**: a `sent` job with no heartbeat for 3 minutes (or running for 4 hours) becomes
+   `superseded`, and `retryOrFail` queues the next attempt (3 at most, after 1 and 10 minutes).
+2. **Dispatch**: queued jobs go to the engine's `POST /jobs`, oldest first, while fewer than
+   `ENGINE_MAX_CONCURRENT_JOBS` are `sent`. The request carries the project's settings and the
+   decrypted provider keys; `jobs.request` keeps it without the keys.
+
+The engine answers through `app/internal/jobs/[jobId]/progress` (heartbeat) and `.../result`.
+Both are outside the session check and accept only a request signed with
+`ENGINE_CALLBACK_SECRET` (`lib/engine/signing.ts`). The result route validates the body with the
+generated zod schema and `lib/jobs/validate-result.ts`, then stores it in one transaction
+(`lib/jobs/store-result.ts`). The rules are the "Job flow" section of the spec.
 
 ## Rules
 
