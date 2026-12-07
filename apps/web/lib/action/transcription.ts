@@ -1,22 +1,25 @@
 'use server';
 
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
+import { getTranslations } from 'next-intl/server';
 
+import { i18n } from '@/i18n/constants';
 import { orgRoleAtLeast, projectRoleAtLeast, requireProjectAccess } from '@/lib/access';
 import { mayUsePersonalData } from '@/lib/calls/personal-data';
 import { type CallListFilter, listCalls, loadCallDetail, loadTranscript } from '@/lib/calls/queries';
 import { db } from '@/lib/db/client';
-import { calls, categories, piiAccessLog, taxonomies } from '@/lib/db/schema/app';
+import { calls, categories, jobs, LANGUAGES, piiAccessLog, projects, taxonomies } from '@/lib/db/schema/app';
 import { user as userTable } from '@/lib/db/schema/auth';
 import { deleteCall } from '@/lib/deletion';
+import { tickSoon } from '@/lib/jobs/tick';
 import { log } from '@/lib/log';
 import { userTimeZone, zonedRange } from '@/lib/time-zone';
 import type { CallDetail, PagedResultCall, PagedResultCallSearchResult, PiiAccessLogEntry, Turn } from '@/lib/types';
 import type { DateRangeInput } from '@/lib/utils/date-range';
 
 import { uuid } from './helpers';
-import { type ActionResult, ForbiddenError, NotFoundError } from './result';
+import { type ActionResult, BackendError, ForbiddenError, NotFoundError } from './result';
 import { runAction } from './run';
 
 const MAX_PAGE_SIZE = 100;
@@ -55,6 +58,7 @@ export async function getCallById(projectId: string, callId: string): Promise<Ca
   return loadCallDetail(projectId, uuid(callId), {
     mayUsePersonalData: await mayUsePersonalData(projectId, orgRole),
     canDelete: projectRoleAtLeast(role, 'ADMIN'),
+    canReprocess: projectRoleAtLeast(role, 'EDITOR'),
     canSeeAccessLog: orgRoleAtLeast(orgRole, 'ADMIN'),
   });
 }
@@ -122,6 +126,57 @@ export async function deleteTranscript(projectId: string, callId: string): Promi
   await deleteCall(callId);
   log('info', 'call deleted', { call_id: callId, project_id: projectId, user_id: user.id });
   revalidatePath(`/${projectId}`, 'layout');
+}
+
+/**
+ * "Process again" (item 38e, #58): a new run for a call that has no queued or running job. Project
+ * editors and above. With a language, that language is forced for this run, its retries and later
+ * runs; without one the call keeps what it had. The stored result stays until a new one replaces it.
+ */
+export async function reprocessCall(
+  projectId: string,
+  callId: string,
+  language?: string | null
+): Promise<ActionResult> {
+  return runAction(async () => {
+    const { user } = await requireProjectAccess(uuid(projectId), 'EDITOR');
+    const t = await getTranslations();
+    const inserted = await db.transaction(async (tx) => {
+      // The call row is locked, so two clicks cannot both pass the check below.
+      const [call] = await tx
+        .select({ id: calls.id })
+        .from(calls)
+        .where(and(eq(calls.id, uuid(callId)), eq(calls.projectId, projectId)))
+        .for('update');
+      if (!call) throw new NotFoundError();
+      if (language != null) {
+        const [project] = await tx
+          .select({ allowedLanguages: projects.allowedLanguages })
+          .from(projects)
+          .where(eq(projects.id, projectId));
+        const known =
+          (LANGUAGES as readonly string[]).includes(language) && !!project?.allowedLanguages.includes(language);
+        if (!known) throw new BackendError(400, t(i18n.calls.reprocess.languageNotAllowed));
+        await tx
+          .update(calls)
+          .set({ forcedLanguage: language as (typeof LANGUAGES)[number] })
+          .where(eq(calls.id, call.id));
+      }
+      const [active] = await tx
+        .select({ id: jobs.id })
+        .from(jobs)
+        .where(and(eq(jobs.callId, call.id), inArray(jobs.status, ['queued', 'sent'])));
+      if (active) throw new BackendError(409, t(i18n.calls.reprocess.alreadyRunning));
+      const [job] = await tx
+        .insert(jobs)
+        .values({ callId: call.id, attempt: 1, status: 'queued' })
+        .returning({ id: jobs.id });
+      return job;
+    });
+    log('info', 'call queued again', { job_id: inserted.id, call_id: callId, project_id: projectId, user_id: user.id });
+    tickSoon();
+    revalidatePath(`/${projectId}/calls/${callId}`);
+  });
 }
 
 /**

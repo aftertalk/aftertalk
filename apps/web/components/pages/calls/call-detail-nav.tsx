@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, Download, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, RefreshCw, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -9,8 +9,10 @@ import { toast } from 'sonner';
 
 import { BackLink } from '@/components/shared/back-link';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { i18n } from '@/i18n/constants';
-import { deleteTranscript } from '@/lib/action/transcription';
+import { deleteTranscript, reprocessCall } from '@/lib/action/transcription';
 import type { CallDetail } from '@/lib/types';
 import { cn } from '@/lib/utils/cn';
 
@@ -29,6 +31,9 @@ interface CallDetailNavProps {
   backHref: string;
   neighbours: CallNeighbours | null;
 }
+
+/** The select's value for "do not change the language". */
+const KEEP_LANGUAGE = 'keep';
 
 const ICON_BUTTON =
   'text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] flex h-8 w-8 items-center justify-center rounded-full transition-colors';
@@ -53,6 +58,32 @@ export function CallDetailNav({ call, projectId, audioUrl, backHref, neighbours 
   const router = useRouter();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [reprocessOpen, setReprocessOpen] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [language, setLanguage] = useState(KEEP_LANGUAGE);
+
+  const languageName = (code: string) =>
+    code in i18n.common.transcriptionLanguages
+      ? t(i18n.common.transcriptionLanguages[code as keyof typeof i18n.common.transcriptionLanguages])
+      : code;
+
+  const handleReprocess = async () => {
+    setIsStarting(true);
+    try {
+      const result = await reprocessCall(projectId, call.id, language === KEEP_LANGUAGE ? null : language);
+      if (result.ok) {
+        toast.success(t(i18n.calls.reprocess.started));
+        setReprocessOpen(false);
+        router.refresh();
+      } else {
+        toast.error(result.error);
+      }
+    } catch {
+      toast.error(t(i18n.calls.reprocess.failed));
+    } finally {
+      setIsStarting(false);
+    }
+  };
 
   const handleDelete = async () => {
     setIsDeleting(true);
@@ -97,6 +128,17 @@ export function CallDetailNav({ call, projectId, audioUrl, backHref, neighbours 
             <Download className="h-4 w-4" />
           </a>
         )}
+        {call.reprocess && (
+          <button
+            type="button"
+            onClick={() => setReprocessOpen(true)}
+            className={ICON_BUTTON}
+            aria-label={t(i18n.calls.reprocess.action)}
+            title={t(i18n.calls.reprocess.action)}
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        )}
         {call.canDelete && (
           <button
             type="button"
@@ -125,6 +167,42 @@ export function CallDetailNav({ call, projectId, audioUrl, backHref, neighbours 
         confirmPhrase={call.filename}
         confirmPhraseLabel={t(i18n.calls.table.deleteConfirm.typeToConfirm, { name: call.filename })}
       />
+
+      {call.reprocess && (
+        <ConfirmModal
+          open={reprocessOpen}
+          onOpenChange={setReprocessOpen}
+          onConfirm={handleReprocess}
+          title={t(i18n.calls.reprocess.title)}
+          description={t(i18n.calls.reprocess.description)}
+          confirmText={t(i18n.calls.reprocess.confirm)}
+          cancelText={t(i18n.common.cancel)}
+          loadingText={t(i18n.calls.reprocess.starting)}
+          isLoading={isStarting}
+        >
+          <div className="space-y-2">
+            <Label htmlFor="reprocess-language">{t(i18n.calls.reprocess.language)}</Label>
+            <Select value={language} onValueChange={setLanguage} disabled={isStarting}>
+              <SelectTrigger id="reprocess-language">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={KEEP_LANGUAGE}>
+                  {call.reprocess.forcedLanguage
+                    ? t(i18n.calls.reprocess.keepForced, { language: languageName(call.reprocess.forcedLanguage) })
+                    : t(i18n.calls.reprocess.keepLanguage)}
+                </SelectItem>
+                {call.reprocess.allowedLanguages.map((code) => (
+                  <SelectItem key={code} value={code}>
+                    {languageName(code)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-meta text-muted-foreground">{t(i18n.calls.reprocess.languageHint)}</p>
+          </div>
+        </ConfirmModal>
+      )}
     </div>
   );
 }

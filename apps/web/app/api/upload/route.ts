@@ -8,6 +8,7 @@ import { getTranslations } from 'next-intl/server';
 import { env } from '@/env';
 import { i18n } from '@/i18n/constants';
 import { accessErrorResponse, requireProjectAccess, requireUser } from '@/lib/access';
+import { tickSoon } from '@/lib/jobs/tick';
 import { projectReadiness } from '@/lib/project-readiness';
 import { cleanChannelRoles, cleanFilename, storeUpload, UploadError, type UploadRefusal } from '@/lib/upload';
 import { isUuid } from '@/lib/utils/uuid';
@@ -69,7 +70,8 @@ export async function POST(request: Request) {
       body: request.body,
       declaredBytes,
     });
-    // Phase 3 runs a queue tick here, after the commit.
+    // The row is committed: send it now rather than at the next timer tick.
+    tickSoon();
     return Response.json({ callId }, { status: 201 });
   } catch (e) {
     if (e instanceof UploadError) return refuse(e.status, t(MESSAGE[e.reason]));

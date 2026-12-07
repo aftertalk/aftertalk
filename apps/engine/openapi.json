@@ -26,10 +26,1759 @@
           }
         }
       }
+    },
+    "/jobs": {
+      "post": {
+        "summary": "Post Jobs",
+        "operationId": "post_jobs_jobs_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          }
+        },
+        "callbacks": {
+          "job_progress": {
+            "{$request.header.x-aftertalk-web-url}/internal/jobs/{job_id}/progress": {
+              "post": {
+                "summary": "Job Progress",
+                "operationId": "job_progress__request_header_x_aftertalk_web_url__internal_jobs__job_id__progress_post",
+                "parameters": [
+                  {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                      "type": "string",
+                      "format": "uuid",
+                      "title": "Job Id"
+                    }
+                  }
+                ],
+                "requestBody": {
+                  "required": true,
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "$ref": "#/components/schemas/Heartbeat"
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "204": {
+                    "description": "Successful Response"
+                  },
+                  "422": {
+                    "description": "Validation Error",
+                    "content": {
+                      "application/json": {
+                        "schema": {
+                          "$ref": "#/components/schemas/HTTPValidationError"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "job_result": {
+            "{$request.header.x-aftertalk-web-url}/internal/jobs/{job_id}/result": {
+              "post": {
+                "summary": "Job Result",
+                "operationId": "job_result__request_header_x_aftertalk_web_url__internal_jobs__job_id__result_post",
+                "parameters": [
+                  {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                      "type": "string",
+                      "format": "uuid",
+                      "title": "Job Id"
+                    }
+                  }
+                ],
+                "requestBody": {
+                  "required": true,
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "$ref": "#/components/schemas/JobResult"
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "200": {
+                    "description": "Successful Response",
+                    "content": {
+                      "application/json": {
+                        "schema": {}
+                      }
+                    }
+                  },
+                  "422": {
+                    "description": "Validation Error",
+                    "content": {
+                      "application/json": {
+                        "schema": {
+                          "$ref": "#/components/schemas/HTTPValidationError"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, stale or wrong signature"
+          },
+          "409": {
+            "description": "Already running this job"
+          },
+          "503": {
+            "description": "No pipeline in this engine; send the job again later"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "ActionItem": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Description"
+          },
+          "responsible_party": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "customer",
+              "company",
+              "unknown"
+            ],
+            "title": "Responsible Party"
+          },
+          "deadline_mentioned": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Mentioned"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "description",
+          "responsible_party"
+        ],
+        "title": "ActionItem"
+      },
+      "AnalysisError": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "provider_auth",
+              "provider_unreachable",
+              "provider_rate_limited",
+              "provider_quota_exceeded",
+              "provider_model_not_found",
+              "provider_context_too_long",
+              "provider_bad_response",
+              "provider_output_invalid",
+              "provider_output_truncated",
+              "provider_refused",
+              "provider_config_invalid",
+              "audio_unreadable",
+              "audio_too_long",
+              "language_not_allowed",
+              "limit_exceeded",
+              "internal"
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "AnalysisError"
+      },
+      "CallReasonAnalysis": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "call_reason",
+            "title": "Kind"
+          },
+          "taxonomy": {
+            "items": {
+              "$ref": "#/components/schemas/TaxonomyNode"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Taxonomy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "taxonomy"
+        ],
+        "title": "CallReasonAnalysis"
+      },
+      "CallReasonOutcome": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/Quote"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Quotes",
+            "default": []
+          },
+          "kind": {
+            "type": "string",
+            "const": "call_reason",
+            "title": "Kind"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallReasonResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "kind"
+        ],
+        "title": "CallReasonOutcome",
+        "description": "No quotes: an explanation is the model's own words and is shown as such."
+      },
+      "CallReasonResult": {
+        "properties": {
+          "primary": {
+            "$ref": "#/components/schemas/Reason"
+          },
+          "secondary": {
+            "items": {
+              "$ref": "#/components/schemas/Reason"
+            },
+            "type": "array",
+            "title": "Secondary",
+            "default": []
+          },
+          "overall_confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Overall Confidence"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "primary",
+          "overall_confidence"
+        ],
+        "title": "CallReasonResult"
+      },
+      "ChannelRoles": {
+        "properties": {
+          "channel_0": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Channel 0"
+          },
+          "channel_1": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Channel 1"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "channel_0",
+          "channel_1"
+        ],
+        "title": "ChannelRoles",
+        "description": "The labels of a two-channel file's speakers, by channel."
+      },
+      "DiarizationSettings": {
+        "properties": {
+          "adapter": {
+            "type": "string",
+            "const": "pyannote-ai",
+            "title": "Adapter"
+          },
+          "base_url": {
+            "type": "string",
+            "format": "uri",
+            "title": "Base Url"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "adapter",
+          "base_url"
+        ],
+        "title": "DiarizationSettings",
+        "description": "The diarization service for a mixed (mono) file. Without it a mono file gets one speaker."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Heartbeat": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "step": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Step"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job_id",
+          "step"
+        ],
+        "title": "Heartbeat",
+        "description": "Sent every 30 seconds and at the start of each step."
+      },
+      "JobAccepted": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "title": "JobAccepted"
+      },
+      "JobFailure": {
+        "properties": {
+          "step": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Step"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "provider_auth",
+              "provider_unreachable",
+              "provider_rate_limited",
+              "provider_quota_exceeded",
+              "provider_model_not_found",
+              "provider_context_too_long",
+              "provider_bad_response",
+              "provider_output_invalid",
+              "provider_output_truncated",
+              "provider_refused",
+              "provider_config_invalid",
+              "audio_unreadable",
+              "audio_too_long",
+              "language_not_allowed",
+              "limit_exceeded",
+              "internal"
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "step",
+          "code"
+        ],
+        "title": "JobFailure",
+        "description": "Why a job failed. The message never holds transcript text or a provider's answer."
+      },
+      "JobRequest": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "attempt": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Attempt"
+          },
+          "call_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Call Id"
+          },
+          "audio_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Audio Sha256"
+          },
+          "cache_namespace": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Cache Namespace"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/JobSettings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job_id",
+          "attempt",
+          "call_id",
+          "audio_sha256",
+          "cache_namespace",
+          "settings"
+        ],
+        "title": "JobRequest",
+        "description": "`POST /jobs`. The engine reads the audio from `{DATA_DIR}/audio/{call_id}`."
+      },
+      "JobResult": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "attempt": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Attempt"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "completed_with_errors",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pl",
+                  "en",
+                  "uk",
+                  "de"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResultTranscript"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pii_ranges": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PiiRange"
+                },
+                "type": "array",
+                "maxItems": 150000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pii Ranges"
+          },
+          "analyses": {
+            "anyOf": [
+              {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SummaryOutcome"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CallReasonOutcome"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ScorecardOutcome"
+                    }
+                  ],
+                  "discriminator": {
+                    "propertyName": "kind",
+                    "mapping": {
+                      "call_reason": "#/components/schemas/CallReasonOutcome",
+                      "scorecard": "#/components/schemas/ScorecardOutcome",
+                      "summary": "#/components/schemas/SummaryOutcome"
+                    }
+                  }
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analyses"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepReport"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Steps"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job_id",
+          "attempt",
+          "status",
+          "steps"
+        ],
+        "title": "JobResult",
+        "description": "The result callback. Always present: job_id, attempt, status, steps. A failed job has `error`\nand may have nothing else; the two completed statuses have everything else and no `error`."
+      },
+      "JobSettings": {
+        "properties": {
+          "allowed_languages": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "pl",
+                "en",
+                "uk",
+                "de"
+              ]
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Allowed Languages"
+          },
+          "speech": {
+            "$ref": "#/components/schemas/SpeechConnection"
+          },
+          "channel_roles": {
+            "$ref": "#/components/schemas/ChannelRoles"
+          },
+          "diarization": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiarizationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "llm": {
+            "$ref": "#/components/schemas/LLMConnection"
+          },
+          "analyses": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SummaryAnalysis"
+                },
+                {
+                  "$ref": "#/components/schemas/CallReasonAnalysis"
+                },
+                {
+                  "$ref": "#/components/schemas/ScorecardAnalysis"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "kind",
+                "mapping": {
+                  "call_reason": "#/components/schemas/CallReasonAnalysis",
+                  "scorecard": "#/components/schemas/ScorecardAnalysis",
+                  "summary": "#/components/schemas/SummaryAnalysis"
+                }
+              }
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Analyses"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "allowed_languages",
+          "speech",
+          "channel_roles",
+          "llm",
+          "analyses"
+        ],
+        "title": "JobSettings"
+      },
+      "LLMConnection": {
+        "properties": {
+          "adapter": {
+            "type": "string",
+            "enum": [
+              "openai-compatible",
+              "anthropic",
+              "google"
+            ],
+            "title": "Adapter"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "ollama",
+                  "vllm",
+                  "openrouter",
+                  "groq",
+                  "azure",
+                  "litellm"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Model"
+          },
+          "api_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Version"
+          },
+          "extra_headers": {
+            "additionalProperties": {
+              "type": "string",
+              "format": "password",
+              "writeOnly": true
+            },
+            "type": "object",
+            "title": "Extra Headers",
+            "default": {}
+          },
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "tool",
+              "native",
+              "prompted"
+            ],
+            "title": "Output Mode",
+            "default": "auto"
+          },
+          "context_window": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Window"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "adapter",
+          "model"
+        ],
+        "title": "LLMConnection",
+        "description": "One LLM endpoint. `api_key` None means a keyless own server."
+      },
+      "PiiRange": {
+        "properties": {
+          "start_word": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start Word"
+          },
+          "end_word": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "End Word"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "PERSON",
+              "PHONE",
+              "EMAIL",
+              "IBAN",
+              "CREDIT_CARD",
+              "PESEL",
+              "NIP",
+              "REGON",
+              "ID_CARD",
+              "POSTAL_CODE",
+              "LOCATION",
+              "ORGANIZATION",
+              "DATE_TIME",
+              "IP_ADDRESS",
+              "URL"
+            ],
+            "title": "Type"
+          },
+          "token": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start_word",
+          "end_word",
+          "type",
+          "token"
+        ],
+        "title": "PiiRange",
+        "description": "Words `start_word` to `end_word` (inclusive) are personal data, shown as `token`."
+      },
+      "Quote": {
+        "properties": {
+          "claim_path": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Claim Path"
+          },
+          "turn": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Turn"
+          },
+          "start_word": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Word"
+          },
+          "end_word": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Word"
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "verbatim",
+              "normalised",
+              "other_turn",
+              "unverified"
+            ],
+            "title": "Match"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "claim_path",
+          "turn",
+          "match"
+        ],
+        "title": "Quote",
+        "description": "Where the transcript supports a claim. An unverified quote has no word range."
+      },
+      "Reason": {
+        "properties": {
+          "category_path": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Category Path"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence"
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "category_path",
+          "confidence"
+        ],
+        "title": "Reason"
+      },
+      "ResultSpeaker": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Label"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ResultSpeaker"
+      },
+      "ResultTranscript": {
+        "properties": {
+          "words": {
+            "items": {
+              "$ref": "#/components/schemas/ResultWord"
+            },
+            "type": "array",
+            "maxItems": 150000,
+            "title": "Words"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/ResultTurn"
+            },
+            "type": "array",
+            "maxItems": 150000,
+            "title": "Turns"
+          },
+          "speakers": {
+            "items": {
+              "$ref": "#/components/schemas/ResultSpeaker"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Speakers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "words",
+          "turns",
+          "speakers"
+        ],
+        "title": "ResultTranscript"
+      },
+      "ResultTurn": {
+        "properties": {
+          "speaker": {
+            "type": "string",
+            "title": "Speaker"
+          },
+          "start_word": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start Word"
+          },
+          "end_word": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "End Word"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "speaker",
+          "start_word",
+          "end_word"
+        ],
+        "title": "ResultTurn",
+        "description": "An inclusive range of 0-based word indexes."
+      },
+      "ResultWord": {
+        "properties": {
+          "w": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "W"
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start Ms"
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "End Ms"
+          },
+          "speaker": {
+            "type": "string",
+            "title": "Speaker"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "w",
+          "start_ms",
+          "end_ms",
+          "speaker"
+        ],
+        "title": "ResultWord"
+      },
+      "ScorecardAnalysis": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "scorecard",
+            "title": "Kind"
+          },
+          "template_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Template Id"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardField"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "template_id",
+          "fields"
+        ],
+        "title": "ScorecardAnalysis"
+      },
+      "ScorecardAnswer": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Field Id"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Confidence"
+          },
+          "answered": {
+            "type": "boolean",
+            "title": "Answered"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field_id",
+          "confidence",
+          "answered"
+        ],
+        "title": "ScorecardAnswer"
+      },
+      "ScorecardField": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Prompt"
+          },
+          "answer_type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "boolean",
+              "choice",
+              "numeric"
+            ],
+            "title": "Answer Type"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "prompt",
+          "answer_type"
+        ],
+        "title": "ScorecardField"
+      },
+      "ScorecardOutcome": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/Quote"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Quotes",
+            "default": []
+          },
+          "kind": {
+            "type": "string",
+            "const": "scorecard",
+            "title": "Kind"
+          },
+          "template_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Template Id"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScorecardResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "kind",
+          "template_id"
+        ],
+        "title": "ScorecardOutcome",
+        "description": "Quotes: claim_path `fields.{field_id}`, zero or more per field."
+      },
+      "ScorecardResult": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardAnswer"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fields"
+        ],
+        "title": "ScorecardResult"
+      },
+      "Sentiment": {
+        "properties": {
+          "overall_sentiment": {
+            "type": "string",
+            "enum": [
+              "very_negative",
+              "negative",
+              "neutral",
+              "positive",
+              "very_positive"
+            ],
+            "title": "Overall Sentiment"
+          },
+          "sentiment_progression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentiment Progression"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "overall_sentiment",
+          "confidence"
+        ],
+        "title": "Sentiment"
+      },
+      "SpeechConnection": {
+        "properties": {
+          "adapter": {
+            "type": "string",
+            "const": "openai-compatible",
+            "title": "Adapter",
+            "default": "openai-compatible"
+          },
+          "base_url": {
+            "type": "string",
+            "format": "uri",
+            "title": "Base Url"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Model"
+          },
+          "audio_format": {
+            "type": "string",
+            "enum": [
+              "flac",
+              "wav"
+            ],
+            "title": "Audio Format",
+            "default": "flac"
+          },
+          "max_upload_mb": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Max Upload Mb",
+            "default": 25
+          },
+          "extra_headers": {
+            "additionalProperties": {
+              "type": "string",
+              "format": "password",
+              "writeOnly": true
+            },
+            "type": "object",
+            "title": "Extra Headers",
+            "default": {}
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_url",
+          "model"
+        ],
+        "title": "SpeechConnection",
+        "description": "A speech-to-text endpoint (OpenAI-compatible transcription API)."
+      },
+      "StepReport": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "skipped"
+            ],
+            "title": "Status"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "provider_auth",
+                  "provider_unreachable",
+                  "provider_rate_limited",
+                  "provider_quota_exceeded",
+                  "provider_model_not_found",
+                  "provider_context_too_long",
+                  "provider_bad_response",
+                  "provider_output_invalid",
+                  "provider_output_truncated",
+                  "provider_refused",
+                  "provider_config_invalid",
+                  "audio_unreadable",
+                  "audio_too_long",
+                  "language_not_allowed",
+                  "limit_exceeded",
+                  "internal"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "cached": {
+            "type": "boolean",
+            "title": "Cached",
+            "default": false
+          },
+          "tokens_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokens In",
+            "default": 0
+          },
+          "tokens_out": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokens Out",
+            "default": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "status"
+        ],
+        "title": "StepReport"
+      },
+      "SummaryAnalysis": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "summary",
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "SummaryAnalysis"
+      },
+      "SummaryOutcome": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/Quote"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Quotes",
+            "default": []
+          },
+          "kind": {
+            "type": "string",
+            "const": "summary",
+            "title": "Kind"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "kind"
+        ],
+        "title": "SummaryOutcome",
+        "description": "Quotes: claim_path `sentiment` and `action_items.{n}`."
+      },
+      "SummaryResult": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60,
+            "title": "Title"
+          },
+          "executive_summary": {
+            "type": "string",
+            "title": "Executive Summary"
+          },
+          "key_discussion_points": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Key Discussion Points"
+          },
+          "resolution_provided": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Provided"
+          },
+          "follow_up_required": {
+            "type": "boolean",
+            "title": "Follow Up Required"
+          },
+          "next_steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Next Steps"
+          },
+          "sentiment": {
+            "$ref": "#/components/schemas/Sentiment"
+          },
+          "action_items": {
+            "items": {
+              "$ref": "#/components/schemas/ActionItem"
+            },
+            "type": "array",
+            "title": "Action Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "executive_summary",
+          "key_discussion_points",
+          "follow_up_required",
+          "next_steps",
+          "sentiment",
+          "action_items"
+        ],
+        "title": "SummaryResult"
+      },
+      "TaxonomyNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/TaxonomyNode"
+            },
+            "type": "array",
+            "title": "Children",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TaxonomyNode",
+        "description": "A call reason category. At most three levels."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
       "JobError": {
         "description": "A failure as web receives it: the code, whether a retry may help, and what the run used.",
         "properties": {
@@ -148,129 +1897,6 @@
           }
         },
         "title": "JobLimits",
-        "type": "object"
-      },
-      "LLMConnection": {
-        "additionalProperties": false,
-        "description": "One LLM endpoint. `api_key` None means a keyless own server.",
-        "properties": {
-          "adapter": {
-            "enum": [
-              "openai-compatible",
-              "anthropic",
-              "google"
-            ],
-            "title": "Adapter",
-            "type": "string"
-          },
-          "preset": {
-            "anyOf": [
-              {
-                "enum": [
-                  "openai",
-                  "ollama",
-                  "vllm",
-                  "openrouter",
-                  "groq",
-                  "azure",
-                  "litellm"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Preset"
-          },
-          "base_url": {
-            "anyOf": [
-              {
-                "format": "uri",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Url"
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "format": "password",
-                "type": "string",
-                "writeOnly": true
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Api Key"
-          },
-          "model": {
-            "minLength": 1,
-            "title": "Model",
-            "type": "string"
-          },
-          "api_version": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Api Version"
-          },
-          "extra_headers": {
-            "additionalProperties": {
-              "format": "password",
-              "type": "string",
-              "writeOnly": true
-            },
-            "default": {},
-            "title": "Extra Headers",
-            "type": "object"
-          },
-          "output_mode": {
-            "default": "auto",
-            "enum": [
-              "auto",
-              "tool",
-              "native",
-              "prompted"
-            ],
-            "title": "Output Mode",
-            "type": "string"
-          },
-          "context_window": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Context Window"
-          }
-        },
-        "required": [
-          "adapter",
-          "model"
-        ],
-        "title": "LLMConnection",
         "type": "object"
       },
       "ModelTiers": {
@@ -572,73 +2198,6 @@
           "label"
         ],
         "title": "Speaker",
-        "type": "object"
-      },
-      "SpeechConnection": {
-        "additionalProperties": false,
-        "description": "A speech-to-text endpoint (OpenAI-compatible transcription API).",
-        "properties": {
-          "adapter": {
-            "const": "openai-compatible",
-            "default": "openai-compatible",
-            "title": "Adapter",
-            "type": "string"
-          },
-          "base_url": {
-            "format": "uri",
-            "title": "Base Url",
-            "type": "string"
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "format": "password",
-                "type": "string",
-                "writeOnly": true
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Api Key"
-          },
-          "model": {
-            "minLength": 1,
-            "title": "Model",
-            "type": "string"
-          },
-          "audio_format": {
-            "default": "flac",
-            "enum": [
-              "flac",
-              "wav"
-            ],
-            "title": "Audio Format",
-            "type": "string"
-          },
-          "max_upload_mb": {
-            "default": 25,
-            "exclusiveMinimum": 0,
-            "title": "Max Upload Mb",
-            "type": "integer"
-          },
-          "extra_headers": {
-            "additionalProperties": {
-              "format": "password",
-              "type": "string",
-              "writeOnly": true
-            },
-            "default": {},
-            "title": "Extra Headers",
-            "type": "object"
-          }
-        },
-        "required": [
-          "base_url",
-          "model"
-        ],
-        "title": "SpeechConnection",
         "type": "object"
       },
       "StepUsage": {

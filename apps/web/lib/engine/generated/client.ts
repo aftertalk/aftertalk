@@ -5,9 +5,32 @@
  * OpenAPI spec version: 0.1.0
  */
 import type {
-  HealthzHealthzGet200
+  HTTPValidationError,
+  HealthzHealthzGet200,
+  JobAccepted,
+  JobRequest
 } from './model';
 
+
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | undefined>)[]) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries = source instanceof Headers
+      ? source.entries()
+      : Symbol.iterator in source
+        ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
+        : Object.entries<string | readonly string[] | undefined>(source);
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, value]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<RequestInit['headers'], Record<string, unknown>>;
+};
 
 export type healthzHealthzGetResponse200 = {
   data: HealthzHealthzGet200
@@ -48,6 +71,71 @@ export const healthzHealthzGet = async ( options?: RequestInit): Promise<healthz
 
   const data: healthzHealthzGetResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as healthzHealthzGetResponse
+}
+
+
+
+export type postJobsJobsPostResponse202 = {
+  data: JobAccepted
+  status: 202
+}
+
+export type postJobsJobsPostResponse401 = {
+  data: void
+  status: 401
+}
+
+export type postJobsJobsPostResponse409 = {
+  data: void
+  status: 409
+}
+
+export type postJobsJobsPostResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type postJobsJobsPostResponse503 = {
+  data: void
+  status: 503
+}
+
+export type postJobsJobsPostResponseSuccess = (postJobsJobsPostResponse202) & {
+  headers: Headers;
+};
+export type postJobsJobsPostResponseError = (postJobsJobsPostResponse401 | postJobsJobsPostResponse409 | postJobsJobsPostResponse422 | postJobsJobsPostResponse503) & {
+  headers: Headers;
+};
+
+export type postJobsJobsPostResponse = (postJobsJobsPostResponseSuccess | postJobsJobsPostResponseError)
+
+export const getPostJobsJobsPostUrl = () => {
+
+
+
+
+  return `/jobs`
+}
+
+/**
+ * @summary Post Jobs
+ */
+export const postJobsJobsPost = async (jobRequest: JobRequest, options?: RequestInit): Promise<postJobsJobsPostResponse> => {
+
+  const res = await fetch(getPostJobsJobsPostUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(jobRequest)
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: postJobsJobsPostResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as postJobsJobsPostResponse
 }
 
 

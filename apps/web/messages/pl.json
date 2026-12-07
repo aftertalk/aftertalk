@@ -479,6 +479,21 @@
       "export": "Eksportuj",
       "exportHint": "Pobierz rozmowy z tej listy jako JSON. Tekst jest zawsze zanonimizowany."
     },
+    "reprocess": {
+      "action": "Przetwórz ponownie",
+      "title": "Przetworzyć tę rozmowę ponownie?",
+      "description": "Rozmowa zostanie ponownie poddana transkrypcji i analizie zgodnie z bieżącymi ustawieniami projektu. Obecny wynik pozostanie widoczny, dopóki nowy nie będzie gotowy. Twoi dostawcy naliczą opłaty za to przetwarzanie.",
+      "language": "Język rozmowy",
+      "keepLanguage": "Bez zmian",
+      "keepForced": "Zostaw: {language}",
+      "languageHint": "Wybierz język, jeśli został rozpoznany błędnie. Odtąd będzie używany dla tej rozmowy.",
+      "confirm": "Przetwórz ponownie",
+      "starting": "Uruchamianie…",
+      "started": "Rozmowa jest w kolejce",
+      "failed": "Nie udało się uruchomić przetwarzania",
+      "alreadyRunning": "Ta rozmowa jest już przetwarzana.",
+      "languageNotAllowed": "Ten język nie jest dozwolony w tym projekcie."
+    },
     "table": {
       "call": "Rozmowa",
       "tasks": "Zadania",
