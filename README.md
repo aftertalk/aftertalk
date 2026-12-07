@@ -163,5 +163,5 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 
-AGPL-3.0. Outside pull requests are not accepted until a contributor licence
-agreement is in place.
+[AGPL-3.0](LICENSE). Pull requests are welcome; the first one asks you to sign
+the [contributor licence agreement](CLA.md). See [CONTRIBUTING.md](CONTRIBUTING.md).
