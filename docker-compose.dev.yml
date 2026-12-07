@@ -31,6 +31,8 @@ services:
       DATA_DIR: /data
       WEB_URL: http://web:3000
       ENGINE_CALLBACK_SECRET: ${ENGINE_CALLBACK_SECRET:-dev-callback-secret-change-me}
+      # Every job gets a fixed result until the pipeline is wired in phase 4.
+      ENGINE_STUB_PIPELINE: '1'
     volumes:
       - data:/data
     healthcheck:

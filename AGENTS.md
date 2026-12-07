@@ -59,4 +59,6 @@ Web tests need the dev Postgres (`docker compose -f docker-compose.dev.yml up -d
   admins included: CI green and one approval from the other maintainer (not
   the author, not the last pusher). An AI assistant never merges without an
   explicit yes.
-- **Licence**: AGPL-3.0. No outside contributions until a CLA exists.
+- **Licence**: AGPL-3.0. Outside contributors sign `CLA.md` on their first
+  pull request (`.github/workflows/cla.yml`); never merge an outside pull
+  request whose `cla` check has not passed.

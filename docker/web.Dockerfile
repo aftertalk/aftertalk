@@ -1,6 +1,6 @@
 # Web: Next.js standalone build, plus two bundled scripts that run without node_modules:
 # migrate.js (runs before the server on every start, item 23) and reset-owner.js (operator recovery).
-FROM node:22-slim AS build
+FROM node:24-slim AS build
 WORKDIR /repo
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
@@ -13,7 +13,7 @@ RUN pnpm --filter web build && pnpm --filter web build:migrate \
  # The commercial fork keeps its migrations in ee/migrations; core has none, so make it exist.
  && mkdir -p apps/web/ee/migrations
 
-FROM node:22-slim
+FROM node:24-slim
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000 \
     MIGRATIONS_DIR=/app/migrations EE_MIGRATIONS_DIR=/app/ee-migrations

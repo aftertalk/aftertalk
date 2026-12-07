@@ -41,7 +41,7 @@ It prints a reset link, signs the user out everywhere and, with
 
 ## Development
 
-Needs Node 22 with corepack, Python 3.13 and uv, and Docker.
+Needs Node 24 with corepack, Python 3.13 and uv, and Docker.
 
 ```sh
 corepack enable && pnpm install
@@ -163,5 +163,5 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 
-AGPL-3.0. Outside pull requests are not accepted until a contributor licence
-agreement is in place.
+[AGPL-3.0](LICENSE). Pull requests are welcome; the first one asks you to sign
+the [contributor licence agreement](CLA.md). See [CONTRIBUTING.md](CONTRIBUTING.md).

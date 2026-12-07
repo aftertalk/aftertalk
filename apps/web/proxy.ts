@@ -26,6 +26,8 @@ export const TOP_LEVEL_ROUTES = [
   'setup-2fa',
   'reset-password',
   'no-organization',
+  'account',
+  'organization',
   'api',
   'internal',
   ...eeRoutes.topLevelRoutes,
@@ -50,6 +52,10 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // Uploads stream large bodies and check the session themselves; static files need no check.
+  // The engine's callbacks are checked by signature in their routes, and a result may be larger
+  // than the body the proxy passes on.
   // Anchored, so /api/upload-something or /robots.txtx still go through the check.
-  matcher: ['/((?!api/upload(?:/|$)|_next/static/|_next/image(?:/|$)|fonts/|favicon\\.ico$|robots\\.txt$).*)'],
+  matcher: [
+    '/((?!api/upload(?:/|$)|internal/jobs/|_next/static/|_next/image(?:/|$)|fonts/|favicon\\.ico$|robots\\.txt$).*)',
+  ],
 };
