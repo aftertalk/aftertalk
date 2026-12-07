@@ -216,3 +216,41 @@ def test_random_inputs_keep_every_word_once() -> None:
             assert (t.start is None) == (t.end is None)
             if t.start is not None:  # every unit here is shorter than a second, so a long turn was split
                 assert t.end - t.start <= MAX_TURN_SECONDS  # type: ignore[operator]
+
+
+def test_word_times_that_run_backwards_still_give_turns_in_time_order() -> None:
+    """A provider's word times are not always in order. The turns still come out by start time, every word once."""
+    parts = [
+        part(0, 0, 1.0, seg(w("late", 6.0, 6.5), w("early", 1.0, 1.5))),
+        part(1, 0, 5.0, seg(w("b", 5.0, 5.5))),
+    ]
+    turns = build_channel_turns(parts)
+    assert summary(turns) == [("s1", "early", 1.0, 1.5), ("s2", "b", 5.0, 5.5), ("s1", "late", 6.0, 6.5)]
+    assert sorted(id(x) for t in turns for x in t.words) == sorted(
+        id(x) for p in parts for s in p.segments for x in s.words
+    )
+
+
+def test_backwards_times_inside_one_turn_keep_it_one_turn() -> None:
+    parts = [part(0, 0, 1.0, seg(w("c", 3.0, 3.5), w("a", 1.0, 1.5), w("b", 2.0, 2.5)))]
+    assert summary(build_channel_turns(parts)) == [("s1", "a b c", 1.0, 3.5)]
+
+
+def test_an_untimed_answer_stays_behind_what_its_channel_said_before_it() -> None:
+    """Its own start is only its speech segment's, which is before the words of that segment."""
+    parts = [
+        part(0, 0, 2.0, seg(w("a", 2.5, 3.0)), untimed("u")),
+        part(0, 1, 20.0, seg(w("c", 20.0, 20.5))),
+        part(1, 0, 2.2, seg(w("b", 2.2, 2.3))),
+    ]
+    turns = build_channel_turns(parts)
+    assert [(t.speaker, t.text) for t in turns] == [("s2", "b"), ("s1", "a"), ("s1", "u"), ("s1", "c")]
+    check(turns, parts)
+
+
+def test_an_untimed_answer_stays_behind_words_whose_times_ran_backwards() -> None:
+    parts = [
+        part(0, 0, 0.5, seg(w("late", 6.0, 6.5), w("early", 1.0, 1.5)), untimed("u")),
+        part(0, 1, 20.0, seg(w("c", 20.0, 20.5))),
+    ]
+    assert [t.text for t in build_channel_turns(parts)] == ["early late", "u", "c"]

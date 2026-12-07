@@ -212,6 +212,23 @@ class ChannelPart:
     segments: Sequence[Segment]
 
 
+_Item = tuple[float, int, int, _Unit | _Untimed]
+
+
+def _in_time_order(items: list[_Item]) -> list[_Item]:
+    """One channel's items sorted by start, as `heapq.merge` needs. Equal starts keep their order, and an untimed
+    item stays behind everything given before it: its own start is only its speech segment's."""
+    out: list[_Item] = []
+    latest = float("-inf")
+    for start, channel, key, item in items:
+        if isinstance(item, _Untimed):
+            start = max(start, latest)
+        latest = max(latest, start)
+        out.append((start, channel, key, item))
+    out.sort(key=lambda entry: entry[0])
+    return out
+
+
 def build_channel_turns(parts: Sequence[ChannelPart]) -> list[Segment]:
     """The turns of several speakers, one per channel (spec: Turns). Pure: the input is not changed.
 
@@ -219,14 +236,18 @@ def build_channel_turns(parts: Sequence[ChannelPart]) -> list[Segment]:
     segment ends and the next begins: within a speech segment the turn goes on. The channels are then merged by
     start time (ties: the lower channel first), each channel keeping its own order, and a turn is a run of
     consecutive units of one channel's group: when two speakers overlap, their speech splits into alternating turns.
-    An untimed answer that is a turn by itself is placed by its speech segment's start. A turn longer than
-    `MAX_TURN_SECONDS` is split as for one speaker. Ids are "t1", "t2"... in the merged order.
+    An untimed answer that is a turn by itself is placed by its speech segment's start, never before what its channel
+    said before it. A turn longer than `MAX_TURN_SECONDS` is split as for one speaker. Ids are "t1", "t2"... in the
+    merged order.
+
+    A provider's word times can run backwards. Such a channel is put in time order first (`_in_time_order`), so turns
+    always come out by start time; only then do that channel's words leave the order they were given in.
     """
     by_channel: dict[int, list[ChannelPart]] = {}
     for part in parts:
         by_channel.setdefault(part.channel, []).append(part)
-    # (sort start, channel, group key, item): each channel's items in that channel's order.
-    streams: list[list[tuple[float, int, int, _Unit | _Untimed]]] = []
+    # (sort start, channel, group key, item): each channel's items by start, in that channel's order where times allow.
+    streams: list[list[_Item]] = []
     speakers: dict[int, str] = {}
     for channel in sorted(by_channel):
         chan = sorted(by_channel[channel], key=lambda p: p.window)
@@ -234,14 +255,14 @@ def build_channel_turns(parts: Sequence[ChannelPart]) -> list[Segment]:
         starts = {p.window: p.start for p in chan}
         segments = [seg for p in chan for seg in p.segments]
         windows = [p.window for p in chan for _ in p.segments]
-        items: list[tuple[float, int, int, _Unit | _Untimed]] = []
+        items: list[_Item] = []
         for key, group in enumerate(_groups(segments, windows)):
             if isinstance(group, _Untimed):
                 assert group.window is not None
                 items.append((starts[group.window], channel, key, group))
             else:
                 items.extend((unit.start, channel, key, unit) for unit in group)
-        streams.append(items)
+        streams.append(_in_time_order(items))
     merged = heapq.merge(*streams, key=lambda item: (item[0], item[1]))
 
     spans: list[tuple[str, list[Word], float | None, float | None]] = []

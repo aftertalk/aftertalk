@@ -139,11 +139,14 @@ class PipelineEvent:
 
 
 class TimesUnavailable(Exception):
-    """`require_times` was set and the provider returned an answer with text but no times. `usage` is what was used."""
+    """`require_times` was set and the provider returned an answer with text but no times. `usage` is what the
+    transcribe step used; `steps` is every step's usage, as on `EngineError`, so a diarization job that was already
+    created is still reported."""
 
     def __init__(self, usage: StepUsage | None = None) -> None:
         super().__init__("the speech provider returned no timestamps")
         self.usage = usage
+        self.steps: list[StepUsage] = []
 
 
 @dataclass
@@ -433,7 +436,7 @@ async def transcribe_file(
     # Raised outside the except block: nothing is chained to it. Its traceback is dropped, so the frames that held
     # the decoded audio are gone and a temp file Windows would not delete while mapped can be deleted now.
     error = error.with_traceback(None)
-    if isinstance(error, EngineError):
+    if isinstance(error, (EngineError, TimesUnavailable)):
         error.steps = state.steps()
     code = _log_code(error)
     log("info", "transcribe failed", step=state.step, error_code=code, duration_ms=_ms_since(started))

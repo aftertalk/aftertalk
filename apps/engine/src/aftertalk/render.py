@@ -14,6 +14,7 @@
   and an SRT cue with "Label: ".
 """
 
+import re
 from collections.abc import Sequence
 
 from aftertalk.models.transcript import Segment, Transcript, Word
@@ -197,8 +198,17 @@ def render_vtt(transcript: Transcript) -> str:
     return "WEBVTT\n\n" + _join(blocks)
 
 
+_SRT_ARROW = re.compile(r"(?<!-)-{2,}>")  # the lookbehind keeps a long run of dashes linear
+
+
+def _escape_srt(text: str) -> str:
+    """SRT has no escapes, and a parser can read "-->" in a cue's text as a timing line: the arrow keeps one dash."""
+    return _SRT_ARROW.sub("->", text)
+
+
 def render_srt(transcript: Transcript) -> str:
     blocks = []
     for n, (when, text, label) in enumerate(_cues(transcript, ",", "srt"), start=1):
-        blocks.append(f"{n}\n{when}\n{_lines(text if label is None else f'{label}: {text}')}")
+        body = _escape_srt(text if label is None else f"{label}: {text}")
+        blocks.append(f"{n}\n{when}\n{_lines(body)}")
     return _join(blocks)
