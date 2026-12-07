@@ -41,7 +41,7 @@ It prints a reset link, signs the user out everywhere and, with
 
 ## Development
 
-Needs Node 22 with corepack, Python 3.13 and uv, and Docker.
+Needs Node 24 with corepack, Python 3.13 and uv, and Docker.
 
 ```sh
 corepack enable && pnpm install
