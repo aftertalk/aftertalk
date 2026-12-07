@@ -19,7 +19,7 @@ from aftertalk.audio.encode import wav_size
 from aftertalk.models.connections import DiarizationConnection, SpeechConnection
 from aftertalk.models.errors import EngineError
 from aftertalk.models.usage import JobLimits
-from aftertalk.pipeline import PipelineEvent, TranscribeOptions, TranscribeResult, transcribe_file
+from aftertalk.pipeline import PipelineEvent, TimesUnavailable, TranscribeOptions, TranscribeResult, transcribe_file
 from aftertalk.providers.diarization.protocols import DiarizationCapabilities
 from aftertalk.providers.diarization.pyannote import PyannoteDiarization
 from aftertalk.providers.net import make_client
@@ -450,3 +450,29 @@ async def test_a_failure_before_any_request_reports_only_the_steps_that_ran(
     assert err.code == "provider_auth" and fake_speech.seen == []
     assert [u.step for u in err.steps][0] == "decode"
     assert all(u.requests == 0 or u.step == "diarize" for u in err.steps)
+
+
+async def test_times_unavailable_keeps_the_usage_of_a_created_diarization_job(
+    fake_speech: FakeSpeech, fake_pyannote: FakePyannote, tmp_path: Path
+) -> None:
+    """vtt and srt need times: window 1 has them, so the job is created; window 2 has none and the run fails. The paid
+    job is still in `steps`."""
+    path = make_tone(tmp_path / "long.wav", seconds=4.0, rate=16000, channels=1)
+    fake_speech.forced = [reply(["a", "b"]), reply(["c", "d"], shape="text")]
+    fake_pyannote.statuses = ["running"]
+    fake_speech.stall = 0.2  # the job exists before window 2 answers
+    with pytest.raises(TimesUnavailable) as info:
+        await run(
+            fake_speech,
+            fake_pyannote,
+            path,
+            TranscribeOptions(require_times=True),
+            window=2.0,
+            poll_interval=0.05,
+            limits=JobLimits(timeout_seconds=10),
+        )
+    err = info.value
+    assert len(fake_pyannote.jobs) == 1
+    assert [u.step for u in err.steps] == ["decode", "transcribe", "diarize"]
+    assert err.steps[-1].attempts > 0 and err.steps[1].requests == 2
+    assert err.usage is not None and err.usage.step == "transcribe"

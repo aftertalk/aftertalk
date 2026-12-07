@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from aftertalk.models.transcript import Segment, Speaker, Transcript, Word, split_words, timing_level
@@ -324,3 +326,20 @@ def test_lines_on_a_tie_split_at_the_earlier_space() -> None:
 def test_lines_leave_a_short_text_or_one_without_spaces_alone() -> None:
     assert _lines("x" * 42) == "x" * 42
     assert _lines("x" * 50) == "x" * 50
+
+
+def test_srt_never_writes_an_arrow_in_a_cues_text() -> None:
+    """SRT has no escapes: "-->" in the text or a label could be read as a timing line."""
+    odd = Speaker(id="s1", label="A --> B")
+    t = calls([turn("t1", "s1", "x --> y ---> z -> w", 0.0, 1.0)], speakers=[odd, AGENT])
+    out = render_srt(t)
+    assert out == "1\n00:00:00,000 --> 00:00:01,000\nA -> B: x -> y -> z -> w\n"
+    assert out.count("-->") == 1
+
+
+def test_srt_arrow_escape_is_fast_on_a_long_run_of_dashes() -> None:
+    t = calls([turn("t1", "s1", "-" * 200_000 + " x", 0.0, 1.0)])
+    started = time.monotonic()
+    body = render_srt(t).splitlines()[2:]
+    assert body and all("-->" not in line for line in body)
+    assert time.monotonic() - started < 2.0
