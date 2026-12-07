@@ -39,6 +39,9 @@ import {
 } from './transcription';
 
 jest.mock('next-intl/server', () => jest.requireActual('@/test/intl-server'));
+// The upload route starts a tick after its commit. Here the job must stay `queued`: the tick and
+// the engine call are tested in lib/jobs/jobs.test.ts.
+jest.mock('@/lib/jobs/tick', () => ({ tick: jest.fn(), tickSoon: jest.fn() }));
 
 const DATA_DIR = process.env.DATA_DIR!;
 const FORBIDDEN = "You don't have permission to do this.";
