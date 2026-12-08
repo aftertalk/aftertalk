@@ -16,7 +16,7 @@ export const sourceChannelModeDefault = null;
 export const sourceStartOffsetSecondsDefault = 0;
 export const sourceStartOffsetSecondsMin = 0;
 
-
+export const sourceDiarizedDefault = false;
 export const Source = zod.object({
   "kind": zod.enum(['audio', 'video', 'text']),
   "name": zod.union([zod.string(),zod.null()]).default(sourceNameDefault),
@@ -25,7 +25,8 @@ export const Source = zod.object({
   "container": zod.union([zod.string(),zod.null()]).default(sourceContainerDefault),
   "channels": zod.union([zod.int().min(1),zod.null()]).default(sourceChannelsDefault),
   "channel_mode": zod.union([zod.enum(['mix', 'split']),zod.null()]).default(sourceChannelModeDefault),
-  "start_offset_seconds": zod.number().min(sourceStartOffsetSecondsMin).default(sourceStartOffsetSecondsDefault)
+  "start_offset_seconds": zod.number().min(sourceStartOffsetSecondsMin).default(sourceStartOffsetSecondsDefault),
+  "diarized": zod.boolean().default(sourceDiarizedDefault)
 }).describe('Where the transcript comes from. All times in the transcript are already on the original file\'s timeline.')
 
 export type Source = zod.input<typeof Source>;

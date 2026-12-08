@@ -40,6 +40,7 @@ export const transcriptSourceOneChannelModeDefault = null;
 export const transcriptSourceOneStartOffsetSecondsDefault = 0;
 export const transcriptSourceOneStartOffsetSecondsMin = 0;
 
+export const transcriptSourceOneDiarizedDefault = false;
 export const transcriptSourceDefault = null;
 
 export const transcriptSpeakersItemRoleDefault = null;
@@ -76,7 +77,8 @@ export const Transcript = zod.object({
   "container": zod.union([zod.string(),zod.null()]).default(transcriptSourceOneContainerDefault),
   "channels": zod.union([zod.int().min(1),zod.null()]).default(transcriptSourceOneChannelsDefault),
   "channel_mode": zod.union([zod.enum(['mix', 'split']),zod.null()]).default(transcriptSourceOneChannelModeDefault),
-  "start_offset_seconds": zod.number().min(transcriptSourceOneStartOffsetSecondsMin).default(transcriptSourceOneStartOffsetSecondsDefault)
+  "start_offset_seconds": zod.number().min(transcriptSourceOneStartOffsetSecondsMin).default(transcriptSourceOneStartOffsetSecondsDefault),
+  "diarized": zod.boolean().default(transcriptSourceOneDiarizedDefault)
 }).describe('Where the transcript comes from. All times in the transcript are already on the original file\'s timeline.'),zod.null()]).default(transcriptSourceDefault),
   "speakers": zod.array(zod.object({
   "id": zod.string().min(1),

@@ -2,7 +2,8 @@
 
 Which servers work as a speech connection (`speech:` in `~/.aftertalk/connections.yaml`), and how well. The adapter
 is `openai-compatible`: `POST {base_url}/audio/transcriptions`. How it behaves is in
-`src/aftertalk/providers/README.md`.
+`src/aftertalk/providers/README.md`. The one diarization service, pyannote.ai, is at the end of the compatibility
+section.
 
 ## What is tested
 
@@ -17,7 +18,8 @@ Only what the local fake server proves. `tests/fake_speech.py` imitates these re
 - `temperature=0` on every request, and one resend without it when a server answers 400 naming `temperature`;
 - a server that reads the upload and then does not answer: one request only, never a second (billed) upload.
 
-Nothing below has been run against a real provider.
+Nothing below has been run against a real provider. The same goes for pyannote.ai: `tests/fake_pyannote.py` imitates
+it, and no test calls the real service. A real run is still to be done before merge.
 
 ## Compatibility
 
@@ -46,6 +48,25 @@ speech:
   model: whisper-large-v3
   audio_format: flac   # or wav
 ```
+
+### Diarization (pyannote.ai)
+
+The `diarization:` connection finds the speakers of mixed audio. The adapter is `pyannote-ai`; `base_url` defaults to
+`https://api.pyannote.ai/v1` and `api_key` is required.
+
+```yaml
+diarization:
+  api_key: ${PYANNOTE_API_KEY}
+```
+
+`aftertalk transcribe` uses it on mixed audio whenever the file has `diarization:`. `--no-diarize` turns it off;
+`--diarize` without a connection exits 2. It uploads the whole recording to pyannote.ai, so the command says so on
+stderr first. How it works is in `src/aftertalk/providers/README.md`. What the docs say, and no test confirms:
+
+- Only jobs that succeed are billed, 20 s at least. There is no cancel endpoint, so a job we stop polling (the run was
+  cancelled, timed out, or a speech window failed after the job started) runs on and may be billed.
+- An upload stays in pyannote.ai's storage for 24 to 48 hours.
+- Limits: 1 GiB and 24 hours of audio. A longer file is not diarized: it gets one speaker (`too_long`).
 
 ## Spike: word lists and punctuation from real providers
 
@@ -87,11 +108,39 @@ update the table above.
   larger than WAV), so a smaller limit means shorter windows and more requests. A window is cut at the quietest point
   in its last 30 s when that point is silence, and cut hard at the longest length when there is none (music,
   crosstalk). Windows do not overlap, so a word can be cut in two at a window edge.
-- Every window gets only your `--prompt`; no text is carried from one window to the next.
-- Language: a forced language goes to every window. Otherwise it is detected on the first window, and every later
-  window is forced to it. A file that switches language part way keeps the first window's language.
-- Audio is mixed down to mono and only the first audio stream is read. One speaker per channel (two-channel calls)
-  comes in the next step of M2; files with several audio tracks are not handled.
+- With `--channels mix` every window gets only your `--prompt`; no text is carried from one window to the next.
+- Language, in both modes: a forced language, or exactly one allowed language, goes to every window. A call that is
+  really English with only Polish allowed then comes back as poor Polish-looking text, not an error. Otherwise
+  windows are sent with detection until one returns text, and every window sent after it is forced to that
+  window's language; every answer that was sent with detection and has text must be in an allowed language. `mix` tries windows in order. `split` tries the longest of the first five speech segments first, then the
+  next longest; filler that the hallucination filter's score rules would drop does not count as text. A window
+  without text never fails the language check. A file that switches language part way keeps the decided language.
+- `--channels mix` (default) mixes all channels to mono. `--channels split` gives one speaker per channel of a
+  two-channel file; any other file is mixed, with a warning. Only the first audio stream is read; files with several
+  audio tracks are not handled. Split needs the `[audio]` extra (`pip install 'aftertalk[audio]'`, or
+  `uv sync --project apps/engine --extra audio`); without it a two-channel file exits 2 (a file that is mixed
+  does not need it).
+- Split sends one request per speech segment (Silero: threshold 0.4, 250 ms minimum speech, 800 ms minimum silence,
+  longest segment 5 min, or less when the upload limit holds less audio; a longer segment is cut into equal pieces,
+  and an upload limit under 2 s of audio is `audio_too_long`). That can be hundreds of requests for a 30-minute call, so rate limits matter: at 20
+  requests a minute, about 15 minutes. The two channels run in parallel; the windows of one channel run in order.
+  Each request's prompt is `--prompt` as a fixed prefix, then the end of the same channel's text so far, 500
+  characters in all; segments the filter's score rules would drop are left out of it.
+- A "fake stereo" file (the same audio on both channels) transcribed with split gives every sentence twice.
+- Audio shorter than 0.1 s is `audio_unreadable` before any request. A relative path with a colon
+  ("meeting: monday.wav") works.
+- The request form a server accepted is kept for the later windows of the run: a server that rejected word
+  timestamps (or `temperature`) is not asked again, so the later windows are not uploaded two or three times.
+- Hallucination filter (`split` only; mixed audio is never filtered). Per-segment requests on short speech produce
+  filler such as "Dziękuję." A provider segment is dropped, with its words, when
+  1. it is shorter than 1 s and its `avg_logprob` is under -0.45;
+  2. its `avg_logprob` is under -0.7;
+  3. it is shorter than 2 s and its `compression_ratio` is under 0.5;
+  4. the same speaker has the same text (stripped, compared exactly) in 3 or more segments of the call, and its
+     `avg_logprob` is under -0.3. A repeat alone is never enough, so a customer who answers "tak" three times keeps
+     the answers; the -0.3 bound is to be checked with real calls.
+  A provider that sends no scores gets no filtering. The count is `dropped_segments` in `--format json` output and a line on
+  stderr.
 - Times are seconds from the start of the file, as a player shows them: an mp4 whose audio starts 45 s in has its
   first word at about 45 s (`source.start_offset_seconds`). The lead-in is not padded. Gaps inside the audio stream
   are filled with silence, at most 30 minutes in one file (more is `audio_unreadable`); a long hold with no packets
@@ -119,9 +168,50 @@ update the table above.
   in time is unknown. Treat `None` as "no playback for this segment". The timing level is set on the turns, so a
   window that came back without times can lower it for the whole file. Subtitle output skips untimed turns and says
   how many.
-- Subtitles need timestamps. `aftertalk transcribe --format vtt` or `--format srt` is refused after the run when the
-  provider returned no times (`timing: none`, for example `gpt-4o-transcribe`): the command exits 1 and writes
-  nothing, and the audio is already billed. Segment times are enough; word times are not needed. Check the
+- Output formats: `text` is one turn per line, with a "Label: " prefix when there are 2 or more speakers. `md` starts
+  with a header naming the speakers and roles, then one line per turn: `[t12 00:01:23] Agent: ...`, or
+  `[t12] Agent: ...` for a turn without times. The ids are the turn ids in the JSON. `vtt` and `srt` cut a turn into
+  cues by word times: a new cue starts when the cue would pass 84 characters or 7 s, or after a sentence end once the
+  cue is at least 1 s long. With 2 or more speakers a cue starts with the speaker (`<v Label>` in VTT, "Label: " in
+  SRT).
+- Usage has one entry per step: `decode`, `vad` (split only), `transcribe`, `diarize` (only when a request went to
+  pyannote.ai). A run that fails carries the usage of the step that failed, and (in the library, not yet in `--json`)
+  every step's usage so far, so the paid transcription is not lost when diarization fails.
+- Diarization (mixed audio with a `diarization:` connection; a real `--channels split` never diarizes, but split's
+  fallback to mix on a file without two channels does):
+  - A request that sends no audio checks the key before the first speech window. The whole mixed track is uploaded
+    once, as 16 kHz mono 16-bit WAV (115.2 MB an hour, streamed from the decoded temp file), only after the first
+    window with text passed the language and timestamp checks. The windows go on while pyannote.ai works. A failure on
+    either side cancels the other, and a diarize failure fails the run (spec #14). A file with no text sends no audio.
+  - Polling stops after the larger of 300 s and half the audio's length (`provider_unreachable`: a slow queue passes,
+    so trying again may help; stderr says that a longer `--timeout` does not), and always at the run deadline
+    (`limit_exceeded`).
+  - Each request is tried up to 3 times on a connection error, a timeout, 408, 429 (`Retry-After` is honoured) or 5xx.
+    `/diarize` is sent again only after a failed connect or a 429; after a timeout, a dropped connection, a failed
+    write, a 408 or a 5xx a job may exist (a gateway can answer after pyannote.ai accepted it), so it is not. A phase times out after 30 s, a connect after 5 s. The
+    upload may take the time left before the deadline (1800 s without one); an upload that used it all is not sent again.
+  - Errors: 401 and 403 on a request to `base_url` are `provider_auth`; 402 `provider_quota_exceeded`; a 413 on the upload does
+    not fail the run: it keeps one speaker (`too_long`), and a warning is logged; a job that failed or was cancelled, and any answer we cannot use, `provider_bad_response`.
+  - Speakers: each timed word takes the segment that covers its midpoint (`[start, end)` in ms). A segment without
+    word times is one unit, placed by its own midpoint. When several segments cover it, the one that overlaps the word
+    most wins, then the shorter, then the earlier. When none covers it, the nearest wins (spec item 68), a tie going to
+    the earlier. Speakers are `s1`, `s2`... ("Speaker 1"...) in order of first speech; a pyannote speaker with no words
+    is not listed, and there are no roles.
+  - Turns: a new turn on a change of speaker, after a gap of 1.5 s inside one speaker, and at the 60 s split. The gap
+    rule inside one speaker is a deliberate departure from spec line 1151 and #60.
+  - Skipped, with one speaker and `source.diarized` false (`diarization_skipped` in the library, a line on stderr):
+    `no_times` (a window with text has no times at all; segment times are enough; a later one cancels the diarization,
+    though a job already created may be billed), `too_long`, and
+    `no_speakers` (pyannote.ai returned no segments). Whether a file was diarized is `source.diarized`.
+  - Security: the presigned upload goes through the same HTTP client, so `BLOCK_PRIVATE_ADDRESSES` checks its host too.
+    It must be https unless `base_url` is http, and it carries no `Authorization` header. Without
+    `BLOCK_PRIVATE_ADDRESSES` the diarization server can pick any upload host: the same trust as `base_url`.
+- On Windows a temp file that is still mapped cannot be deleted at once; it is deleted at the end of the run.
+  Windows remains unsupported.
+- Subtitles need timestamps. `aftertalk transcribe --format vtt` or `--format srt` fails early when the
+  provider returns no times (`timing: none`, for example `gpt-4o-transcribe`): any answer with text and no times stops
+  the run, so the rest is not paid for. The command exits 1 and writes nothing. Segment times are
+  enough; word times are not needed. Check the
   `timestamps:` value (`timing` in `--json` output) of `providers test --kind speech` first, or use
   `--format json --output <file>`, which is never refused for lack of times.
 - If any window fails after its retries, `aftertalk transcribe` exits 1 and writes nothing in any format; the windows

@@ -69,6 +69,10 @@ class EngineError(Exception):
         self.code: ErrorCode = code
         # What a failed run used before it stopped, so callers can bill and log it.
         self.usage: StepUsage | None = usage
+        # Every step's usage of a failed run, in order (decode, vad, transcribe, diarize), set by the pipeline: with
+        # concurrent steps, `usage` holds only the failing one's. Engine-internal for now; the /jobs PR builds the
+        # result's `steps[]` from it.
+        self.steps: list[StepUsage] = []
         self.retryable: bool = code in _RETRYABLE
         self.detected_language: str | None = detected_language
         # Raised from inside `except` blocks that hold provider bodies; do not chain them.

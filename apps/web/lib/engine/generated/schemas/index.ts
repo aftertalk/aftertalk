@@ -11,6 +11,7 @@ export * from './callReasonAnalysis.zod';
 export * from './callReasonOutcome.zod';
 export * from './callReasonResult.zod';
 export * from './channelRoles.zod';
+export * from './diarizationConnection.zod';
 export * from './diarizationSettings.zod';
 export * from './hTTPValidationError.zod';
 export * from './healthzHealthzGet200.zod';

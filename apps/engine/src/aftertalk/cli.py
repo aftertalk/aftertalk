@@ -93,8 +93,26 @@ class Kind(StrEnum):
 class OutputFormat(StrEnum):
     json = "json"
     text = "text"
+    md = "md"
     vtt = "vtt"
     srt = "srt"
+
+
+class Channels(StrEnum):
+    mix = "mix"
+    split = "split"
+
+
+def _pair(value: str, name: str) -> list[str]:
+    """`--speakers` / `--roles`: exactly two comma-separated values, channel 0 first; exits 2 otherwise."""
+    items = [item.strip() for item in value.split(",")]
+    if len(items) != 2 or not all(items):
+        typer.echo(f"--{name} takes two values, channel 0 first, for example {_EXAMPLES[name]}", err=True)
+        raise typer.Exit(2)
+    return items
+
+
+_EXAMPLES = {"speakers": "Customer,Agent", "roles": "customer,agent"}
 
 
 async def _probe_llm(conn: Any, block_private: bool) -> tuple[int, str]:
@@ -154,15 +172,20 @@ async def _probe_speech(conn: Any, block_private: bool) -> tuple[int, str, bool]
     return int((time.monotonic() - started) * 1000), transcript.timing, transcript.language is not None
 
 
-def _speech_connection(file: Path | None) -> Any:
-    """The profile's speech connection; exits 2 with a message when there is none."""
+def _profile(file: Path | None) -> Any:
+    """The connections file; exits 2 with a message when it is invalid."""
     from aftertalk.config.profiles import ProfileError, load_profile
 
     try:
-        profile = load_profile(file)
+        return load_profile(file)
     except ProfileError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2)
+
+
+def _speech_connection(file: Path | None, profile: Any = None) -> Any:
+    """The profile's speech connection; exits 2 with a message when there is none."""
+    profile = profile if profile is not None else _profile(file)
     if profile.speech is None:
         typer.echo("no speech connection is configured; add speech to the connections file", err=True)
         raise typer.Exit(2)
@@ -280,12 +303,19 @@ def _clock(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
-def _progress(event: Any) -> None:
+def _progress(event: Any, diarization_host: str | None = None) -> None:
     """Progress lines on stderr: steps, the audio length and window counts, never text."""
-    if event.step == "decode" and event.kind == "started":
+    if event.step == "diarize" and event.kind == "started":
+        # The recording goes to a second company: to storage the provider picks (its presigned upload address), which
+        # is not the host the user configured, so the notice names the provider's storage and the host it goes through.
+        where = "pyannote.ai storage" + (f" via {diarization_host}" if diarization_host else "")
+        typer.echo(f"identifying speakers (uploading the recording to {where})", err=True)
+    elif event.step == "decode" and event.kind == "started":
         typer.echo("decoding audio", err=True)
     elif event.step == "decode" and event.kind == "finished" and event.audio_seconds is not None:
         typer.echo(f"audio length {_clock(event.audio_seconds)}", err=True)
+    elif event.step == "vad" and event.kind == "started":
+        typer.echo("detecting speech", err=True)
     elif event.step == "transcribe" and event.kind in ("started", "progress"):
         done, total = event.windows_done, event.windows_total
         if done is not None and total is not None and done < total:
@@ -293,16 +323,31 @@ def _progress(event: Any) -> None:
 
 
 async def _transcribe(
-    conn: Any, path: Path, language: str | None, prompt: str | None, block_private: bool, timeout: int
+    conn: Any, path: Path, options: Any, block_private: bool, timeout: int, diarization: Any = None
 ) -> Any:
     """Run the pipeline within `timeout` seconds, decoding included; running out is `limit_exceeded`."""
+    from contextlib import AsyncExitStack
+    from urllib.parse import urlsplit
+
     from aftertalk.models.usage import JobLimits
-    from aftertalk.pipeline import TranscribeOptions, transcribe_file
+    from aftertalk.pipeline import transcribe_file
+    from aftertalk.providers.diarization.pyannote import open_diarization
     from aftertalk.providers.speech.openai_compatible import open_speech
 
-    options = TranscribeOptions(language=language, prompt=prompt, audio_format=conn.audio_format)
-    async with open_speech(conn, block_private=block_private) as provider:
-        return await transcribe_file(path, provider, options, JobLimits(timeout_seconds=timeout), _progress)
+    host = urlsplit(diarization.base_url).hostname if diarization is not None else None
+    async with AsyncExitStack() as stack:
+        provider = await stack.enter_async_context(open_speech(conn, block_private=block_private))
+        diarizer = None
+        if diarization is not None:
+            diarizer = await stack.enter_async_context(open_diarization(diarization, block_private=block_private))
+        return await transcribe_file(
+            path,
+            provider,
+            options,
+            JobLimits(timeout_seconds=timeout),
+            lambda event: _progress(event, host),
+            diarizer=diarizer,
+        )
 
 
 @app.command()
@@ -316,6 +361,32 @@ def transcribe(
     ] = OutputFormat.text,
     language: Annotated[str | None, typer.Option(help="Force the spoken language, for example pl.")] = None,
     prompt: Annotated[str | None, typer.Option(help="Names and terms to help the recogniser.")] = None,
+    channels: Annotated[
+        Channels,
+        typer.Option(
+            help="mix: all channels as one track. split: one speaker per channel of a two-channel file (needs the "
+            r"\[audio] extra); a file without two channels is mixed."
+        ),
+    ] = Channels.mix,
+    speakers: Annotated[
+        str | None,
+        typer.Option(help="With --channels split: the two speakers' names, channel 0 first. Default: from the roles."),
+    ] = None,
+    roles: Annotated[
+        str | None,
+        typer.Option(
+            help="With --channels split: agent or customer per channel, channel 0 first. Default: customer,agent."
+        ),
+    ] = None,
+    diarize: Annotated[
+        bool | None,
+        typer.Option(
+            "--diarize/--no-diarize",
+            show_default=False,
+            help="Find the speakers of mixed audio with the diarization connection (it uploads the whole recording "
+            "there). Default: when the connections file has diarization. A real --channels split never diarizes.",
+        ),
+    ] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Write here instead of stdout.")] = None,
     connections: Annotated[
         Path | None, typer.Option(help="Connections file (default ~/.aftertalk/connections.yaml).")
@@ -333,34 +404,108 @@ def transcribe(
     """Transcribe a file with the speech connection. Exit 0 ok, 1 failure, 2 configuration or usage error.
 
     Any length: long audio is sent in windows of at most 10 minutes. Progress goes to stderr.
-    `--format json` writes {"transcript": ..., "usage": [...]}, with one usage entry per step (decode, transcribe).
+    `--format json` writes {"transcript": ..., "usage": [...], "dropped_segments": n}, with one usage entry per step
+    (decode, vad for split, transcribe, diarize). `--channels split` sends each speech segment of each channel on its
+    own.
     """
     from aftertalk.audio.decode import probe_duration
+    from aftertalk.audio.vad import INSTALL_HINT, AudioExtraMissing
     from aftertalk.models.errors import EngineError
+    from aftertalk.pipeline import TimesUnavailable, TranscribeOptions
     from aftertalk.providers.speech.languages import normalize_language
-    from aftertalk.render import RenderError, render_srt, render_text, render_vtt, untimed_segments
+    from aftertalk.render import (
+        RenderError,
+        render_md,
+        render_srt,
+        render_text,
+        render_vtt,
+        times_needed,
+        untimed_segments,
+    )
 
     as_json = bool((ctx.obj or {}).get("json"))
     if language is not None and normalize_language(language) is None:
         typer.echo(f"unknown language {language!r}; use a code such as pl or en, or a name such as polish", err=True)
         raise typer.Exit(2)
-    conn = _speech_connection(connections)
+    split = channels is Channels.split
+    if not split and (speakers is not None or roles is not None):
+        typer.echo("--speakers and --roles need --channels split", err=True)
+        raise typer.Exit(2)
+    labels = _pair(speakers, "speakers") if speakers is not None else None
+    role_list = _pair(roles, "roles") if roles is not None else None
+    if role_list is not None:
+        if any(role not in ("agent", "customer") for role in role_list):
+            typer.echo("--roles takes agent or customer, for example customer,agent", err=True)
+            raise typer.Exit(2)
+        if len(set(role_list)) != 2:
+            typer.echo("--roles: at most one speaker per role", err=True)
+            raise typer.Exit(2)
+    profile = _profile(connections)
+    conn = _speech_connection(connections, profile)
+    diarization = profile.diarization if diarize is not False else None
+    if diarize and diarization is None:
+        typer.echo("--diarize needs a diarization connection; add diarization to the connections file", err=True)
+        raise typer.Exit(2)
     block_private = _cli_settings().block_private_addresses
     seconds = timeout if timeout is not None else default_timeout(probe_duration(audio_file))
+    options = TranscribeOptions(
+        language=language,
+        prompt=prompt,
+        audio_format=conn.audio_format,
+        channels=channels.value,
+        labels=labels,
+        roles=role_list,  # type: ignore[arg-type]
+        require_times=format in (OutputFormat.vtt, OutputFormat.srt),
+    )
     failure: EngineError | None = None
+    no_times = False
     result: Any = None
     try:
-        result = asyncio.run(_transcribe(conn, audio_file, language, prompt, block_private, seconds))
+        result = asyncio.run(_transcribe(conn, audio_file, options, block_private, seconds, diarization))
+    except TimesUnavailable:
+        no_times = True
+    except AudioExtraMissing:  # known only once the file turns out to have two channels
+        typer.echo(f"--channels split on a two-channel file needs voice detection: {INSTALL_HINT}", err=True)
+        raise typer.Exit(2) from None
     except Exception as exc:
         failure = _failure(exc)
+    if no_times:
+        typer.echo(times_needed(format.value), err=True)  # the same words as when the renderer refuses
+        raise typer.Exit(1)
     if failure is not None:
+        from aftertalk.providers.diarization.pyannote import PollingTimeout
+
         # Only the code and its fixed sentence are printed, never what the provider sent.
         if as_json:
             typer.echo(_failure_json(failure))
         else:
+            if isinstance(failure, PollingTimeout):
+                typer.echo(
+                    "the diarization provider did not finish in time; a longer --timeout does not help", err=True
+                )
             typer.echo(_failure_text(failure), err=True)
         raise typer.Exit(1)
     transcript = result.transcript
+    source = transcript.source
+    diarized = source is not None and source.diarized
+    if split and source is not None and source.channel_mode == "mix":
+        how = " and its speakers identified by diarization" if diarized else ""
+        count = source.channels
+        has = f"has {count} channel(s)" if count is not None else "does not have two channels"
+        typer.echo(f"the file {has}; it was transcribed as one mixed track{how}", err=True)
+    elif diarized and source is not None and source.channels == 2:
+        typer.echo(
+            "the file has two channels: --channels split gives one speaker per channel without diarization", err=True
+        )
+    skipped = {
+        "no_times": "the speech provider returned no timestamps",
+        "too_long": "the recording is longer than the diarization provider accepts",
+        "no_speakers": "the diarization provider found none",
+    }.get(result.diarization_skipped or "")
+    if skipped is not None:
+        typer.echo(f"speakers were not identified: {skipped}", err=True)
+    if result.dropped_segments:
+        typer.echo(f"dropped {result.dropped_segments} segment(s) as likely hallucinations", err=True)
     speech_format = next((u.speech_format for u in result.usage if u.step == "transcribe"), None)
     if speech_format is not None and speech_format != "verbose_json":
         typer.echo(
@@ -375,10 +520,13 @@ def transcribe(
                 payload = {
                     "transcript": transcript.model_dump(mode="json"),
                     "usage": [usage.model_dump(mode="json") for usage in result.usage],
+                    "dropped_segments": result.dropped_segments,
                 }
                 text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
             case OutputFormat.text:
                 text = render_text(transcript)
+            case OutputFormat.md:
+                text = render_md(transcript)
             case OutputFormat.vtt:
                 text = render_vtt(transcript)
             case OutputFormat.srt:

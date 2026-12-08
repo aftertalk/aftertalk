@@ -14,6 +14,7 @@ export * from './callReasonOutcome';
 export * from './callReasonOutcomeStatus';
 export * from './callReasonResult';
 export * from './channelRoles';
+export * from './diarizationConnection';
 export * from './diarizationSettings';
 export * from './healthzHealthzGet200';
 export * from './heartbeat';
