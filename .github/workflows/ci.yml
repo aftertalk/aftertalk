@@ -79,13 +79,33 @@ jobs:
 
   compose:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - name: Build and start all services
         run: docker compose -f docker-compose.dev.yml up -d --build --wait --wait-timeout 300
+      # The end-to-end test (item 80) drives the services just started, on their empty database.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          # setup-node reads packageManager and looks for pnpm before corepack has installed it.
+          package-manager-cache: false
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      # No retries: /setup exists only until the first run has created the owner.
+      - name: End-to-end test
+        run: pnpm test:e2e
+      - name: Keep the trace of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: e2e-trace
+          path: test-results/
+          retention-days: 7
       - name: Show service state
         if: always()
-        run: docker compose -f docker-compose.dev.yml ps -a && docker compose -f docker-compose.dev.yml logs --tail 50
+        run: docker compose -f docker-compose.dev.yml ps -a && docker compose -f docker-compose.dev.yml logs --tail 200
 
   # The public repo creates the stub files in apps/web/ee/ once and never edits them.
   # Skipped in the commercial fork, which replaces them.
