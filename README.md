@@ -76,28 +76,18 @@ creates the owner account, the organisation and a first project. Then add
 your speech and language-model connections in the settings and upload a
 call.
 
-Before you use it for real:
+Before you use it for real, read [docs/self-hosting.md](docs/self-hosting.md):
+it covers HTTPS, backups, upgrades and what leaves your server. In short:
 
 - **HTTPS.** Put a reverse proxy in front of the web service and set
   `TRUSTED_PROXIES`. There is a Caddy example in
   [docker/Caddyfile.example](docker/Caddyfile.example).
 - **Backups.** Everything is in two Docker volumes: `pgdata` (the database)
-  and `data` (audio and cache). Keep a copy of `SECRETS_KEY` too; without it
+  and `data` (the recordings). Keep a copy of `SECRETS_KEY` too; without it
   the stored provider keys cannot be read.
-
-<details>
-<summary>Locked out?</summary>
-
-Aftertalk sends no email, so a forgotten password is reset on the server:
-
-```sh
-docker compose exec web node reset-owner.js [--email you@example.com] [--reset-2fa]
-```
-
-It prints a reset link, signs the user out everywhere and, with
-`--reset-2fa`, turns their two-factor authentication off.
-
-</details>
+- **Locked out?** Aftertalk sends no email, so a forgotten password is reset
+  on the server with `docker compose exec web node reset-owner.js`, which
+  prints a one-time reset link.
 
 ## Bring your own models
 
