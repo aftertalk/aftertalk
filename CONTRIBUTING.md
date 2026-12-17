@@ -17,7 +17,9 @@ security problems privately; see [SECURITY.md](SECURITY.md).
    sign once. We ask because a commercial edition is built on this code; the
    agreement leaves the copyright with you. Everyone who wrote a commit in
    the pull request signs, and each commit's email must belong to a GitHub
-   account, or the bot cannot tell who wrote it. Comment `recheck` to run the
+   account, or the bot cannot tell who wrote it. The person who opens the
+   pull request signs too. The `cla` check stays red until everyone has
+   signed; its summary names who is missing. Comment `recheck` to run the
    check again.
 4. CI must be green and a maintainer must approve before it is merged.
 
@@ -38,5 +40,8 @@ you do not write Polish, say so in the pull request and we will add it.
 6. No AI co-author lines or "Generated with" footers in commits or PRs.
 7. Outside pull requests: merge only when the `cla` check is green and every
    commit shows a linked GitHub account as its author. The check does not
-   look at `Co-authored-by` lines or past the first 100 commits, so check
-   those by hand.
+   look at `Co-authored-by` lines or past the first 250 commits, so check
+   those by hand. A commit can carry a maintainer's e-mail address without
+   being written by one: the check always requires the signature of whoever
+   opened the pull request, but read the commit list of an outside pull
+   request yourself.

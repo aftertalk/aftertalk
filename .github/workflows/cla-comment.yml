@@ -1,0 +1,62 @@
+name: CLA comment
+
+# Posts the request to sign CLA.md when the "cla" check of a pull request has
+# failed. The check itself runs with a read-only token on pull requests from
+# forks and cannot comment; this workflow runs afterwards, from main, with a
+# token that can. It reads only the name of the branch the run was for, never
+# the pull request's code or artifacts. Do not add a checkout step here.
+
+on:
+  workflow_run:
+    workflows: [CLA]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    name: Ask for the signature
+    if: >-
+      github.repository == 'aftertalk/aftertalk' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment once on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          marker='<!-- aftertalk-cla -->'
+
+          # The open pull request from that branch whose head is the commit the check ran for.
+          pr=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" \
+            --jq "[.[] | select(.head.sha == \"$HEAD_SHA\")][0].number // empty")
+          if [ -z "$pr" ]; then
+            echo "No open pull request for $HEAD_SHA; nothing to do."
+            exit 0
+          fi
+
+          already=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
+            --jq "[.[] | select(.body | contains(\"$marker\"))] | length" | jq -s 'add // 0')
+          if [ "$already" -gt 0 ]; then
+            echo "The request is already on pull request #$pr."
+            exit 0
+          fi
+
+          body=$(cat <<TEXT
+          $marker
+          Thank you for the pull request. Before it can be merged, everyone who wrote a commit in it signs the [contributor licence agreement]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/CLA.md). Read it, then reply here with exactly this sentence:
+
+          > I have read the CLA Document and I hereby sign the CLA
+
+          You sign once; it covers your later contributions too. If the \`cla\` check stays red after signing, its summary says who is missing; comment \`recheck\` to run it again.
+          TEXT
+          )
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f body="$body" > /dev/null
+          echo "Asked for the signature on pull request #$pr."
