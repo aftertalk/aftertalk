@@ -18,9 +18,9 @@ security problems privately; see [SECURITY.md](SECURITY.md).
    agreement leaves the copyright with you. Everyone who wrote a commit in
    the pull request signs, and each commit's email must belong to a GitHub
    account, or the bot cannot tell who wrote it. The person who opens the
-   pull request signs too. The `cla` check stays red until everyone has
-   signed; its summary names who is missing. Comment `recheck` to run the
-   check again.
+   pull request signs too. The `cla/verified` status stays red until
+   everyone has signed; the `cla` check's summary names who is missing.
+   Comment `recheck` to run the check again.
 4. CI must be green and a maintainer must approve before it is merged.
 
 Every new piece of UI text needs both the English and the Polish string. If
@@ -38,10 +38,16 @@ you do not write Polish, say so in the pull request and we will add it.
    protection enforces both, for admins too). Squash-merge, delete the
    branch.
 6. No AI co-author lines or "Generated with" footers in commits or PRs.
-7. Outside pull requests: merge only when the `cla` check is green and every
+7. Outside pull requests: merge only when the `cla/verified` status is green
+   (it is set by `cla-verify.yml` running from `main`; the `cla` job runs
+   the pull request's own copy of the workflow and proves nothing by itself)
+   and every
    commit shows a linked GitHub account as its author. The check does not
    look at `Co-authored-by` lines or past the first 250 commits, so check
    those by hand. A commit can carry a maintainer's e-mail address without
    being written by one: the check always requires the signature of whoever
    opened the pull request, but read the commit list of an outside pull
    request yourself.
+8. An outside pull request that touches `.github/` is never trusted on its
+   checks alone: its workflows are the ones that ran. Read every line of the
+   change, and do not approve its workflow runs before you have.

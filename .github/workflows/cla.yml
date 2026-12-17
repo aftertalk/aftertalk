@@ -3,15 +3,23 @@ name: CLA
 # Outside contributors sign CLA.md with a pull request comment. Signatures are
 # recorded in signatures/v1/cla.json on the cla-signatures branch.
 #
-# Three parts, none of which uses pull_request_target (GitHub blocks that event
-# on public repositories by default, which is why the first version of this
-# workflow never started) and none of which checks out or runs pull request code:
-#   - job "cla" (pull_request, read-only token, works for forks): fails until
-#     the author of the pull request and of every commit has signed;
+# No pull_request_target: the first version of this workflow used it and every
+# run ended in startup_failure with the annotation "GitHub restricts
+# `pull_request_target` on public repositories by default. To allow the event
+# trigger, configure an Actions policy" (see also GitHub's "Securely using
+# pull_request_target", section "Default policy for pull_request_target").
+#
+# Three parts, none of which checks out or runs pull request code:
+#   - job "cla" (pull_request, read-only token, works for forks): quick
+#     feedback, with a summary of who still has to sign. NOT the verdict: a
+#     pull request can edit this file and make the job pass;
+#   - cla-verify.yml (workflow_run, always the version on main): works the
+#     result out again and sets the commit status "cla/verified". That status
+#     is the one to require on main. It also posts the request to sign;
 #   - job "sign" (issue_comment, write token): records a signature and runs
-#     the check again;
-#   - cla-comment.yml (workflow_run, write token): posts the request to sign.
-# Do not add a checkout step to this file.
+#     the check again, which starts cla-verify.yml again.
+# Do not add a checkout step to this file. Keep the env values below in step
+# with cla-verify.yml.
 
 on:
   pull_request:
@@ -95,10 +103,9 @@ jobs:
       (contains(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA') ||
        contains(github.event.comment.body, 'recheck'))
     runs-on: ubuntu-latest
-    # One signature at a time; a second comment waits instead of racing the file update.
-    concurrency:
-      group: cla-signatures
-      cancel-in-progress: false
+    # No concurrency group: GitHub keeps only one waiting run per group, so a third comment would
+    # cancel a signature that is still waiting. Two signatures at once are handled below: the
+    # file update names the version it read, and a refused update is read again and retried.
     permissions:
       actions: write
       contents: write
