@@ -16,8 +16,9 @@ name: CLA
 #   - cla-verify.yml (workflow_run, always the version on main): works the
 #     result out again and sets the commit status "cla/verified". That status
 #     is the one to require on main. It also posts the request to sign;
-#   - job "sign" (issue_comment, write token): records a signature and runs
-#     the check again, which starts cla-verify.yml again.
+#   - job "sign" (issue_comment, write token, always the version on main):
+#     records a signature, sets "cla/verified" again the same way
+#     cla-verify.yml does, and runs the quick check again.
 # Do not add a checkout step to this file. Keep the env values below in step
 # with cla-verify.yml.
 
@@ -110,6 +111,7 @@ jobs:
       actions: write
       contents: write
       pull-requests: write
+      statuses: write
     steps:
       # Everything from the comment is data: it arrives in environment variables and is only ever
       # compared or passed to jq, never placed in a command.
@@ -159,8 +161,32 @@ jobs:
             exit 0
           fi
 
-          # Run the check again for the commit the pull request points at now.
-          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')
+          # Set the verdict here as well. This job runs the version on main (issue_comment), so it can be
+          # trusted like cla-verify.yml; and a run started again with this job's token may not start
+          # cla-verify.yml, because GitHub starts no new workflows from what GITHUB_TOKEN does.
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          head_sha=$(jq -r '.head.sha' <<< "$pull")
+          if [ "$(jq -r '.state' <<< "$pull")" = open ] && [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            signed=$(gh api "repos/$GITHUB_REPOSITORY/contents/$SIGNATURES_PATH?ref=$SIGNATURES_BRANCH" \
+              -H "Accept: application/vnd.github.raw+json" | jq -c '[.signedContributors[].id]') || signed='[]'
+            people=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" \
+              --jq '.[] | {id: .author.id, login: .author.login, sha: .sha[0:7]}' | jq -s -c \
+              --argjson author "$(jq -c '{id: .user.id, login: .user.login, sha: "pull request"}' <<< "$pull")" '. + [$author]')
+            unlinked=$(jq -r '[.[] | select(.id == null) | .sha] | join(", ")' <<< "$people")
+            missing=$(jq -r --argjson signed "$signed" --argjson maintainers "$MAINTAINER_IDS" \
+              '[.[] | select(.id != null) | select(.id as $id | ($signed + $maintainers) | index($id) | not) | .login] | unique | join(", ")' <<< "$people")
+            if [ -z "$unlinked" ] && [ -z "$missing" ]; then
+              state=success; description="Everyone who wrote this pull request has signed the CLA"
+            else
+              state=failure; description="Not signed: ${missing:-nobody}. Commits without a GitHub account: ${unlinked:-none}"
+            fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$head_sha" \
+              -f context=cla/verified -f state="$state" -f description="${description:0:140}" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+            echo "cla/verified: $state for #$PR_NUMBER at $head_sha."
+          fi
+
+          # Run the quick check again too, so the pull request's "cla" job matches.
           run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cla.yml/runs?event=pull_request&head_sha=$head_sha&per_page=1" \
             --jq '.workflow_runs[0] | select(.status == "completed") | .id')
           if [ -n "$run_id" ]; then
