@@ -1,0 +1,2 @@
+ALTER TABLE "app"."pii_ranges" DROP CONSTRAINT "pii_ranges_type_check";--> statement-breakpoint
+ALTER TABLE "app"."pii_ranges" ADD CONSTRAINT "pii_ranges_type_check" CHECK (type in ('PERSON', 'PHONE', 'EMAIL', 'IBAN', 'CREDIT_CARD', 'PESEL', 'NIP', 'REGON', 'ID_CARD', 'ID_NUMBER', 'POSTAL_CODE', 'LOCATION', 'ORGANIZATION', 'DATE_TIME', 'IP_ADDRESS', 'URL'));
