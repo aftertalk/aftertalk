@@ -30,7 +30,8 @@ from aftertalk.pii.rules import (
     web,
 )
 from aftertalk.pii.rules.base import Hit
-from aftertalk.pii.rules.context import is_order_number
+from aftertalk.pii.rules.context import BARE, order_announcement
+from aftertalk.pii.rules.phone import is_mobile_number
 from aftertalk.pii.spans import THRESHOLD, Span
 
 _RULES: tuple[Callable[[str], list[Hit]], ...] = (
@@ -61,12 +62,16 @@ _INTERNATIONAL_PREFIX = re.compile(r"\(?\s?(?:\+|00|plus\b|плюс\b)", re.IGNO
 
 
 def _is_order_number(text: str, hit: Hit) -> bool:
-    """ "Numer zamówienia 123456789": a phone-shaped or generic number after an order word is the order's number."""
-    return (
-        hit.type in _NOT_AFTER_ORDER_WORD
-        and is_order_number(text, hit.start)
-        and not _INTERNATIONAL_PREFIX.match(text, hit.start, hit.end)
-    )
+    """ "Numer zamówienia 123456789": a phone-shaped or generic number after an order word is the order's number. A
+    mobile number right after a bare order word ("zamówienie 602 340 567") is still a phone: only a number word
+    ("numer zamówienia 602 340 567") makes it the order's."""
+    if hit.type not in _NOT_AFTER_ORDER_WORD or _INTERNATIONAL_PREFIX.match(text, hit.start, hit.end):
+        return False
+    announcement = order_announcement(text, hit.start)
+    if announcement is None:
+        return False
+    digits = "".join(char for char in text[hit.start : hit.end] if char.isdigit())
+    return not (announcement == BARE and is_mobile_number(digits))
 
 
 def analyze(text: str) -> list[Span]:

@@ -16,10 +16,22 @@ ORDER_WORDS = (
     # Case numbers ("numer sprawy 2024 0512 3344", "Aktenzeichen ..."): a file of the company, not of the caller.
     r"|spraw[ay]|sygnatur\w*|aktenzeichen\w*|справ[аи]|case(?=\s+(?:number|no|id))"
 )
-# The order word, then at most two short words ("Numer zamówienia to ...", "order number is ...").
+# The order word, then at most two short words ("Numer zamówienia to ...", "order number is ..."). Which words those
+# are decides (see `order_announcement`): "Umowę proszę na 602 340 567" is not an order's number.
 _ORDER_BEFORE = re.compile(
-    rf"(?<!\w)(?:{ORDER_WORDS})(?!\w)(?:[\s.:,]{{1,3}}[^\W\d_]{{1,12}}){{0,2}}[\s.:,№#]{{0,4}}$", re.IGNORECASE
+    rf"(?<!\w)(?P<order>{ORDER_WORDS})(?!\w)(?P<between>(?:[\s.:,]{{1,3}}[^\W\d_]{{1,12}}){{0,2}})"
+    r"(?P<tail>[\s.:,№#]{0,4})$",
+    re.IGNORECASE,
 )
+# A word that names the number ("numer", "nr", "number", "Nummer", "номер", "№"), as a word or as the end of a
+# compound order word ("Rechnungsnummer", "Bestellnr").
+_NUMBER_WORD = re.compile(r"numer\w*|nr|number|nummer|no|номер\w*", re.IGNORECASE)
+_NUMBER_WORD_BEFORE = re.compile(r"(?<!\w)(?:numer\w*|nr\.?|number|nummer|no\.?|номер\w*|№)\s{0,3}$", re.IGNORECASE)
+_COMPOUND_NUMBER = re.compile(r"(?:nummer|nr|number)$", re.IGNORECASE)
+# Words between the number word and the number that change nothing ("numer zamówienia to ...", "order number is ...",
+# "Numer zamówienia?\nTak, ...").
+_FILLERS = frozenset("to jest is ist lautet wynosi brzmi was war це є это tak yes ja так да".split())
+_WORD = re.compile(r"[^\W\d_]+")
 # "Proszę podać numer zamówienia.\nTak, 123456789": the order word is one of the last words of the line before.
 _ANSWER_START = 25
 _ORDER_QUESTION = re.compile(
@@ -81,19 +93,44 @@ def has_card_word(text: str, start: int, window: int = IDENTIFIER_WINDOW) -> boo
     return _CARD.search(lead(text, start, window)) is not None
 
 
-def is_order_number(text: str, start: int) -> bool:
-    """The number at `start` is announced as an order, invoice, complaint or ticket number.
+ANNOUNCED = "announced"
+BARE = "bare"
 
-    True for "Numer zamówienia to 123456789", "Rechnungsnummer 2024001234", "order number is ...", and for a number at
-    the start of a line that answers "Numer zamówienia?" on the line before. False when a phone, card or account word
-    stands between the order word and the number.
+
+def order_announcement(text: str, start: int) -> str | None:
+    """How the number at `start` is announced as an order, invoice, complaint, ticket or case number.
+
+    ANNOUNCED when a number word names it ("Numer zamówienia to 123456789", "Rechnungsnummer 2024001234", "order number
+    is ...", "faktura nr 123456789"), or it answers "Numer zamówienia?" on the line before. BARE when the order word
+    stands right before it ("zamówienie 1234567890", "ticket 987654321"). None otherwise: other words between the
+    order word and the number ("Umowę proszę na 602 340 567", "Bestellung an 0151 ...") or a phone, card or account
+    word between them make it no order's number.
     """
     before = lead(text, start)
     match = _ORDER_BEFORE.search(before)
     if match is None and "\n" in before:
-        match = _ORDER_QUESTION.search(before)
-        if match is not None:
-            return _PERSONAL_BETWEEN.search(before, match.start()) is None
-    if match is None:
-        return False
-    return _PERSONAL_BETWEEN.search(match.group(0)) is None
+        question = _ORDER_QUESTION.search(before)
+        if question is not None and _PERSONAL_BETWEEN.search(before, question.start()) is None:
+            return ANNOUNCED
+        return None
+    if match is None or _PERSONAL_BETWEEN.search(match.group(0)) is not None:
+        return None
+    words = _WORD.findall(match.group("between"))
+    named_before = (
+        _NUMBER_WORD_BEFORE.search(before, 0, match.start()) is not None
+        or _COMPOUND_NUMBER.search(match.group("order")) is not None
+    )
+    if not words:
+        return ANNOUNCED if named_before or any(mark in match.group("tail") for mark in "№#") else BARE
+    numbered = [i for i, word in enumerate(words) if _NUMBER_WORD.fullmatch(word)]
+    if numbered:
+        return ANNOUNCED if all(w.casefold() in _FILLERS for w in words[numbered[-1] + 1 :]) else BARE
+    if named_before and all(word.casefold() in _FILLERS for word in words):
+        return ANNOUNCED
+    return None
+
+
+def is_order_number(text: str, start: int) -> bool:
+    """The number at `start` is announced as an order, invoice, complaint, ticket or case number (see
+    `order_announcement`)."""
+    return order_announcement(text, start) is not None

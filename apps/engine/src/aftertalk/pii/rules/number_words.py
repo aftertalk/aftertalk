@@ -148,11 +148,23 @@ _FILLERS = frozenset({"and", "und"})
 _HESITATION = re.compile(r"e{2,}m*|e+m+|e+h+m*|y+m*|m{2,}|h+m+|u+m+|u+h+m*|e+r+m+|a+h+m*|е+м*|ну")
 # Words that make the number an amount ("dwa tysiące pięćset"): never bridged.
 _MAGNITUDE = re.compile(r"tysi|tys$|thousand|tausend|тисяч|тыс|mili|mln$|млн$|мільйон|миллион")
+# A thousand word inside an account number read in groups of four (see `spoken_digits`).
+_THOUSAND_WORDS = frozenset(
+    fold(word) for word in "tysiąc tysiące tysięcy thousand tausend тисяча тисячі тисяч тысяча тысячи тысяч".split()
+)
+# Words that announce an account number.
+_ACCOUNT_WORD = re.compile(
+    r"(?<!\w)(?:kont[aou]\w*|konto\w*|rachun\w*|account\w*|iban\w*|nrb|kontonummer\w*|bankverbindung\w*|рахун\w*)",
+    re.IGNORECASE,
+)
 _DE_UNITS = {word: value for word, value in UNITS.items() if word.isascii() and value > 0} | {"ein": 1}
 # German umlauts spelled out ("fuenf", "zwoelf"), tried when the word is not a number as written.
 _UMLAUT_DIGRAPHS = (("ue", "u"), ("oe", "o"), ("ae", "a"))
 # Ukrainian "п'ять" / "дев'ять" split at the apostrophe by speech-to-text: "п ять", "п-ятдесят".
 _SPLIT_HEADS = frozenset({"п", "дев"})
+# Words of an expiry date: the number after them is a year or a month, not more of the number ("ABC123458 ważny do
+# 2030", "4111 1111 1111 1111 ważna do 12/27"). Matched after folding.
+_EXPIRY = re.compile(r"wazn\w*|gultig\w*|gueltig\w*|valid\w*|expir\w*|do|bis|until|till|дійсн\w*|действ\w*|до|по")
 # A written date or clock time next to the bridge words is not a part of the number ("... vom 15.03.2026").
 _DATE = re.compile(r"\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}:\d{2}")
 
@@ -271,9 +283,27 @@ def _zero_letter(tokens: list[Token], i: int) -> bool:
     return any(fold(word) in _ENGLISH_DIGITS for word in neighbours)
 
 
-def spoken_digits(text: str, tokens: list[Token]) -> tuple[str, list[str], int, int] | None:
+def _thousands_group(text: str, tokens: list[Token], i: int, multiplier: int) -> tuple[str, int]:
+    """ "tysiąc dziewięćdziesiąt" (1090), "dwa tysiące osiemset" (2800): the four digits of a group read with a thousand
+    word at `i`, and the index after it. Only words below a thousand follow; digits never do."""
+    group = _Group()
+    j = i + 1
+    while j < len(tokens) and not tokens[j][0].isdigit() and not _PAUSE.search(text, tokens[j - 1][2], tokens[j][1]):
+        value = _word_value(fold(tokens[j][0]))
+        if value is None or not group.take(value):
+            break
+        j += 1
+    rest = 0 if group.empty else int(group.digits())
+    return str(multiplier * 1000 + rest), j
+
+
+def spoken_digits(text: str, tokens: list[Token], *, thousands: bool = False) -> tuple[str, list[str], int, int] | None:
     """Digits of the number spoken by the leading tokens, its groups, how many tokens it used and how many of the
-    groups were set apart by a pause."""
+    groups were set apart by a pause.
+
+    With `thousands` (an account word was said before), a thousand word makes one four-digit group of an account
+    number read in fours ("sześćdziesiąt jeden, tysiąc dziewięćdziesiąt, tysiąc czternaście, ..."); otherwise it ends
+    the number, as an amount it usually is."""
     groups: list[str] = []
     group = _Group()
     used = 0
@@ -323,6 +353,18 @@ def spoken_digits(text: str, tokens: list[Token]) -> tuple[str, list[str], int, 
             group.closed = False
             used = i + 1
             i += 1
+            continue
+        if thousands and folded in _THOUSAND_WORDS:
+            if group.empty:
+                multiplier = 1
+            elif group.unit and group.hundreds is None and group.tens is None and group.unit > 1:
+                multiplier, group = group.unit, _Group()  # "dwa tysiące": the unit belongs to the thousand
+            else:
+                break
+            four, i = _thousands_group(text, tokens, i, multiplier)
+            close()
+            groups.append(four)
+            used = i
             continue
         if _zero_letter(tokens, i):
             value: int | None = 0
@@ -399,8 +441,8 @@ def _bridge(text: str, run: list[Token], used: int) -> tuple[str, list[str], int
 
     Returns its digits, its groups, the number of run tokens used up to its end and whether it was spoken in words.
     None when either part is followed by a currency or unit, the continuation is a date or a whole number of its own
-    (nine or more digits), or the words in between are amount words ("tysiące"), announce a new number ("a PESEL ...")
-    or name an order ("zamówienie").
+    (nine or more digits), or the words in between are amount words ("tysiące"), expiry words ("ważny do"), announce a
+    new number ("a PESEL ...") or name an order ("zamówienie").
     """
     if used >= len(run) or is_amount_or_time(text, run[used - 1][2]):
         return None
@@ -411,7 +453,13 @@ def _bridge(text: str, run: list[Token], used: int) -> tuple[str, list[str], int
         if resume >= len(run):
             return None
         word = run[resume - 1][0]
-        if word.isdigit() or _MAGNITUDE.search(fold(word)) or is_identifier_word(word) or is_order_word(word):
+        if (
+            word.isdigit()
+            or _MAGNITUDE.search(fold(word))
+            or _EXPIRY.fullmatch(fold(word))
+            or is_identifier_word(word)
+            or is_order_word(word)
+        ):
             return None
         if not may_start(run, resume):
             continue
@@ -438,12 +486,13 @@ def find(text: str) -> list[Hit]:
             i += 1
             continue
         run = _run(text, found, i)
-        spoken = spoken_digits(text, run)
+        start = run[0][1]
+        account = _ACCOUNT_WORD.search(lead(text, start, 60)) is not None
+        spoken = spoken_digits(text, run, thousands=account)
         if spoken is None:
             i += 1
             continue
         digits, groups, used, pauses = spoken
-        start = run[0][1]
         window_start = max(0, start - _LEAD_WINDOW)
         lead_match = _COUNTRY_LEAD.search(text[window_start:start])
         country = lead_match.group(1) + lead_match.group(2) if lead_match else ""

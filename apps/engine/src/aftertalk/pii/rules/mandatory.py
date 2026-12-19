@@ -27,18 +27,16 @@ import re
 from aftertalk.api.contract import PiiType
 from aftertalk.pii.rules import credit_card, foreign_ids, iban, id_card, nip, number_words, pesel, spoken
 from aftertalk.pii.rules.base import Hit
-from aftertalk.pii.rules.classify import TYPES, tax_id
+from aftertalk.pii.rules.classify import TYPES, checksum_label
 from aftertalk.pii.rules.context import has_identifier_word, is_order_number, lead
 from aftertalk.pii.rules.foreign_ids import (
     GERMAN_DOCUMENT_MAX_LENGTH,
     has_document_context,
     is_german_document_number,
-    is_payment_card,
 )
 from aftertalk.pii.rules.iban import IBAN_LENGTHS, iban_entity_type
 from aftertalk.pii.rules.id_card import validate_polish_id_card, validate_polish_passport
 from aftertalk.pii.rules.number_words import dictated_number, magnitude_numbers
-from aftertalk.pii.rules.pesel import plausible_pesel_birth_date
 from aftertalk.pii.rules.spoken import NOT_A_SERIES_WORD, SPOKEN_NUMBER
 from aftertalk.pii.rules.units import is_amount_or_time
 
@@ -76,8 +74,9 @@ _ID_CARD_ANY_SEPARATOR = re.compile(
     r"(?<![^\W\d_])(?!(?i:nip|krs|vat|pit|cit|zus|nfz|bik|pkd|reg|tel|nr)\b)([A-Za-z]{3})[\s\-./]{0,3}"
     r"((?:\d[\s\-]?){5}\d)(?![\s\-./]?\d)"
 )
-# Lower-case or spaced IBAN of any country ("iban de89 3704 ...") and passport ("paszport ea1234567").
-_LOOSE_IBAN = re.compile(r"(?<![^\W\d_])([A-Za-z]{2})[\s\-]{0,2}(\d(?:[\s\-.]{0,2}\d){12,31})(?!\d)")
+# An IBAN of any country in lower case, spaced or with its letters and digits spelled one by one ("iban de89 3704 ...",
+# "IBAN D E 8 9 3 7 ..."), and a lower-case or spaced passport ("paszport ea1234567").
+_LOOSE_IBAN = re.compile(r"(?<![^\W\d_])([A-Za-z])[\s\-]{0,2}([A-Za-z])[\s\-.]{0,2}(\d(?:[\s\-.]{0,2}\d){12,31})(?!\d)")
 _LOOSE_PASSPORT = re.compile(r"(?<![^\W\d_])([A-Za-z]{2})[\s\-]{0,2}((?:\d\s?){6}\d)(?!\d)")
 # A passport series glued to the word before it ("paszportuAB1234567", "numer paszportu toAB1234567"): two capitals
 # right after a lower-case letter and seven digits. The series may be the end of any word, so a hit counts only with a
@@ -87,6 +86,12 @@ _GLUED_PASSPORT = re.compile(r"(?<=[^\W\d_])([A-Z]{2})(\d{7})(?![^\W_])")
 # together, standing alone. Seven digits after it, the passport check digit and a document word make it a passport.
 _SERIES_BEFORE_DICTATION = re.compile(r"(?<![^\W\d_])([A-Z]) ?([A-Z])(?![^\W\d_])[\s,.:;\-–—…]{1,4}")
 _PASSPORT_DIGITS = 7
+# A series read letter by letter, in either case, before its digits ("dowód A B A trzy zero zero ...", "dowód a b a
+# 300000", "paszport k z dwa cztery ..."): two or three letters standing alone, apart. Three letters and six digits
+# with the ID card check digit, or two and seven with the passport check digit, after a document word.
+_LETTERS_BEFORE_DICTATION = re.compile(
+    r"(?<![^\W\d_])([A-Za-z])[ ,]{1,2}([A-Za-z])(?:[ ,]{1,2}([A-Za-z]))?(?![^\W\d_])[\s,.:;\-–—…]{1,4}"
+)
 # A series spelled with the Polish spelling alphabet before its digits ("K jak Karol Z jak Zygmunt 2407152"): each
 # capital standing alone, "jak", then a word starting with that same letter. The whole run of such letters is taken
 # (up to eight, then the run is too long for any document), so its length decides the document: two letters and seven
@@ -104,7 +109,6 @@ _SPELLED_DOCUMENTS = {
 _LABEL_TOKEN = re.compile(r"\[[A-Z][A-Z_]{1,40}\]")
 # Separators speech-to-text or a keyboard puts inside a number that the patterns do not know.
 _ODD_SEPARATOR = re.compile(r"(?<=\d)[\u2010-\u2015\u2212\u00a0\u202f\u2007_\n\t](?=\d)")
-_SPELLED_IBAN = re.compile(r"(?<![^\W\d_])([A-Z])[\s\-]{0,2}([A-Z])((?:[\s\-.]{0,2}\d){13,32})(?!\d)")
 # An IBAN read out character by character: the country letters, apart or together ("D E", "GB"), then digit words,
 # digit runs and the letters of a bank code standing alone ("G B acht fünf K O P A vier null ..."). The parts are joined
 # until they reach the country's IBAN length; only the IBAN checksum makes them an account number. A lookahead, so a
@@ -156,15 +160,7 @@ def analysis_view(text: str) -> str:
 
 def checksum_type(digits: str, before: str) -> str | None:
     """The cloud's label of a run of digits that passes a mandatory checksum, else None."""
-    if len(digits) in (10, 11):
-        found = tax_id(digits, before)
-        if found is not None and (found != "PESEL" or plausible_pesel_birth_date(digits)):
-            return found
-    if is_payment_card(digits):
-        return "CREDIT_CARD"
-    if len(digits) == 26:
-        return iban_entity_type(f"PL{digits}")
-    return None
+    return checksum_label(digits, before)
 
 
 def _has_card_or_account_word(text: str, start: int) -> bool:
@@ -391,7 +387,8 @@ def _spelled_series(text: str) -> list[Hit]:
 
 
 def _passports(text: str) -> list[Hit]:
-    """Passports in lower case, glued to the word before them, or dictated after their series."""
+    """Passports in lower case, glued to the word before them, or dictated after their series; ID cards and passports
+    whose series is read letter by letter."""
     hits: list[Hit] = []
     for match in _LOOSE_PASSPORT.finditer(text):
         if match.group(1).lower() in NOT_A_SERIES_WORD:
@@ -407,6 +404,17 @@ def _passports(text: str) -> list[Hit]:
             and not is_order_number(text, match.start())
         ):
             hits.append(_hit("POLISH_PASSPORT", match.start(), match.end()))
+    for match in _LETTERS_BEFORE_DICTATION.finditer(text):
+        series = "".join(letter for letter in match.groups() if letter).upper()
+        if not has_document_context(text, match.start()) or is_order_number(text, match.start()):
+            continue
+        label, length, valid = _SPELLED_DOCUMENTS[len(series)]
+        dictated = dictated_number(text, match.end(), hesitation_first=True)
+        if dictated is None:
+            continue
+        digits, end = dictated
+        if len(digits) == length and valid(series + digits) and not is_amount_or_time(text, end):
+            hits.append(_hit(label, match.start(), end))
     for match in _SERIES_BEFORE_DICTATION.finditer(text):
         series = match.group(1) + match.group(2)
         if (
@@ -439,7 +447,7 @@ def _loose_forms(text: str) -> list[Hit]:
         if validate_polish_id_card(match.group(1).upper() + re.sub(r"\D", "", match.group(2))):
             hits.append(_hit("POLISH_ID_CARD", match.start(), match.end()))
     for match in _LOOSE_IBAN.finditer(text):
-        label = iban_entity_type(match.group(1).upper() + re.sub(r"\D", "", match.group(2)))
+        label = iban_entity_type((match.group(1) + match.group(2)).upper() + re.sub(r"\D", "", match.group(3)))
         if label is not None:
             hits.append(_hit(label, match.start(), match.end()))
     hits.extend(_passports(text))
@@ -450,10 +458,6 @@ def _loose_forms(text: str) -> list[Hit]:
         label = checksum_type(digits, text[max(0, start - _BEFORE) : start])
         if label is not None:
             hits.append(_hit(label, start, end))
-    for match in _SPELLED_IBAN.finditer(text):
-        label = iban_entity_type(match.group(1) + match.group(2) + re.sub(r"\D", "", match.group(3)))
-        if label is not None:
-            hits.append(_hit(label, match.start(), match.end()))
     hits.extend(_dictated_ibans(text))
     hits.extend(_written_ibans(text))
     hits.extend(_spelled_german_documents(text))

@@ -51,7 +51,6 @@ def test_long_or_announced_numbers_are_masked(text: str, value: str) -> None:
         "1 2 3 4 5 6 7 8 9 10 11",
         "kod produktu SKU-1234567890",
         "XQ12.ABCD.5713.2290.4468.03",
-        "zamówienie 600100200",
         "faktura nr 123456789",
         "Order number 123456789012 shipped.",
         "Kwota 1 250 000 000 zł.",

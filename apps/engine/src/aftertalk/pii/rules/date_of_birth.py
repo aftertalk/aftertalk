@@ -26,6 +26,7 @@ from bisect import bisect_left, bisect_right
 
 from aftertalk.pii.rules.base import Hit
 from aftertalk.pii.rules.context import ORDER_WORDS
+from aftertalk.pii.rules.units import AMOUNT_AFTER
 
 SCORE = 0.9
 
@@ -37,6 +38,13 @@ BIRTH_WORDS = (
     r"|народи\w*|народж\w*|рожден\w*|родил\w*|родивш\w*"
 )
 _BIRTH = re.compile(rf"(?<!\w)(?:{BIRTH_WORDS})", re.IGNORECASE)
+# A birthday of a company, a shop or a sale is not a person's: "Na urodziny firmy 15 maja robimy promocję", "Birthday
+# sale ends on May 12", "Geburtstagsaktion".
+_EVENT_AFTER = re.compile(
+    r"\w{0,12}\s{1,3}(?:[^\W\d_]{1,12}\s{1,3})?(?:firm\w*|sklep\w*|marki|salon\w*|sale|promo\w*|shop\w*|stores?"
+    r"|compan\w*|brand\w*|aktion\w*|rabat\w*|discount\w*|deals?|offers?|магазин\w*|компанії|акці\w*)(?!\w)",
+    re.IGNORECASE,
+)
 
 _MONTH = (
     r"(?:stycz\w{2,5}|lut(?:y|ego|ym)|mar(?:zec|ca|cu)|kwie\w{3,6}|maj(?:a|u)?|czerw\w{2,5}|lip(?:iec|ca|cu)"
@@ -167,6 +175,14 @@ _MODEL_BEFORE = re.compile(r"(?<!\w)(?:model\w{0,3}|modell\w{0,3}|модел\w{0
 _THING_WINDOW = 40
 
 
+def _is_event(text: str, word: re.Match[str]) -> bool:
+    """A birthday word ("urodziny", "Birthday", "Geburtstag...") followed by a company, shop or sale word."""
+    lowered = word.group().casefold()
+    if not lowered.startswith(("urodzin", "birthday", "geburtstag")):
+        return False
+    return _EVENT_AFTER.match(text, word.end()) is not None or "aktion" in lowered or "sale" in lowered
+
+
 def _thing_before(text: str, start: int, pattern: re.Pattern[str] = _THING_BEFORE) -> bool:
     return pattern.search(text, max(0, start - _THING_WINDOW), start) is not None
 
@@ -198,12 +214,6 @@ _TIED_WINDOW = 40
 # 1985"): further on, "Urodziłem się w Krakowie, a mam 2000 złotych długu" is an amount, not a year of birth.
 _BARE_YEAR = re.compile(rf"{_YEAR}{_YEAR_WORD}", re.IGNORECASE)
 _BARE_YEAR_GAP = 16
-# Money after a number makes it an amount: "2000 złotych", "1999 zł", "2000 euro".
-_AMOUNT_AFTER = re.compile(
-    r"\s?(?:zł|zl(?!\w)|złot\w*|zlot\w*|pln|eur\w*|usd|\$|€|dolar\w*|dollar\w*|gr(?!\w)|grosz\w*|tys\w*"
-    r"|гривен\w*|грн|рубл\w*|руб)",
-    re.IGNORECASE,
-)
 # A sentence ends between the birth word and the date: "Data urodzenia potwierdzona, dziękuję. Przelew wyślemy 15
 # maja." A question mark doesn't end it: "Data urodzenia? 12 maja 1985."
 _SENTENCE_END = re.compile(r"[.!]\s")
@@ -214,7 +224,7 @@ def _bare_year(date: re.Match[str]) -> bool:
 
 
 def _amount(text: str, date: re.Match[str]) -> bool:
-    return _AMOUNT_AFTER.match(text, date.end()) is not None
+    return AMOUNT_AFTER.match(text, date.end()) is not None
 
 
 def _reads_as_date(digits: str) -> bool:
@@ -262,6 +272,8 @@ def find_dates_of_birth(text: str) -> list[tuple[int, int]]:
         k = bisect_right(phrase_starts, word.start()) - 1
         if (k >= 0 and word.start() < birth_years[k].end()) or _thing_before(text, word.start()):
             continue
+        if _is_event(text, word):
+            continue  # "urodziny firmy", "birthday sale"
         i = bisect_left(starts, word.end())
         after = dates[i] if i < len(dates) else None
         if (

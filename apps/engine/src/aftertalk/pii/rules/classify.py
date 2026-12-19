@@ -75,6 +75,26 @@ def tax_id(digits: str, before: str) -> str | None:
     return preferred if preferred in candidates else candidates[0]
 
 
+def plausible_tax_id(digits: str, before: str) -> str | None:
+    """`tax_id`, but a PESEL only with a real 1900-2099 birth date: a Polish landline such as "48 61 ..." (month 61)
+    can pass the PESEL checksum."""
+    found = tax_id(digits, before)
+    return found if found is not None and (found != "PESEL" or plausible_pesel_birth_date(digits)) else None
+
+
+def checksum_label(digits: str, before: str) -> str | None:
+    """The label of a run of digits that passes a checksum on its own (tax number, payment card, Polish account), else
+    None. The mandatory stage accepts a stretch of digits on this alone."""
+    found = plausible_tax_id(digits, before)
+    if found is not None:
+        return found
+    if is_payment_card(digits):
+        return "CREDIT_CARD"
+    if len(digits) == 26:
+        return iban_entity_type(f"PL{digits}")
+    return None
+
+
 def classify(digits: str, lead: str, before: str = "") -> str:
     """The cloud's label for `digits`; `lead` is what was said in front ("PL", "+", "plus", "00"), `before` the text
     before the number."""
@@ -91,8 +111,8 @@ def classify(digits: str, lead: str, before: str = "") -> str:
         # A checksum-valid PESEL or tax number is never read as a phone number: "48 0..." is a PESEL of someone born
         # in 1948 before it is "+48" and nine digits. A PESEL must carry a real 1900-2099 birth date to win, so a
         # Polish landline such as "48 61 ..." (month 61) stays a phone.
-        found = tax_id(digits, before)
-        if found is not None and (found != "PESEL" or plausible_pesel_birth_date(digits)):
+        found = plausible_tax_id(digits, before)
+        if found is not None:
             return found
     local = digits
     for code in ("0048", "48"):

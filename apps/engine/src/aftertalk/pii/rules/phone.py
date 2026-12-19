@@ -95,6 +95,21 @@ PHONE_CONTEXT = re.compile(rf"(?:{PHONE_WORDS})", re.IGNORECASE)
 PHONE_CONTEXT_WINDOW = 40
 
 
+# Ukrainian mobile operator codes after the trunk 0.
+_UA_MOBILE = frozenset({"39", "50", "63", "66", "67", "68", "73", "91", "92", "93", "94", "95", "96", "97", "98", "99"})
+
+
+def is_mobile_number(digits: str) -> bool:
+    """A mobile number by its number plan: Polish (with or without 48), German "01[5-7]...", Ukrainian "0[mobile] ..."."""
+    local = digits
+    for code in ("0048", "48"):
+        if local.startswith(code) and len(local) == len(code) + 9:
+            local = local[len(code) :]
+    if len(local) == 9 and local[:2] in MOBILE_PREFIXES:
+        return True
+    return _german_mobile(digits) or (len(digits) == 10 and digits[0] == "0" and digits[1:3] in _UA_MOBILE)
+
+
 def has_phone_context(text: str, start: int) -> bool:
     """A phone word stands shortly before `start`."""
     return PHONE_CONTEXT.search(lead(text, start, PHONE_CONTEXT_WINDOW)) is not None

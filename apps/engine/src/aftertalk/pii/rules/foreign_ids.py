@@ -71,7 +71,7 @@ def is_payment_card(number: str) -> bool:
 
 # Words that announce an identity document, in Polish, English, German and Ukrainian.
 DOCUMENT_CONTEXT = re.compile(
-    r"(?:dow[oó]d|paszport|seri[aię]|dokument|legitymacj"
+    r"(?:dow[oó]d|paszport|seri[aię](?!l)|dokument|legitymacj"
     r"|passport|identity\s+card|id[\s\-]card|document"
     r"|personalausweis|ausweis|reisepass|passnummer|pass[\s\-]?nr|dokument"
     r"|паспорт|посвідчен|документ|сері[яюї]|id[\s\-]?картк|айді[\s\-]?картк)\w*",

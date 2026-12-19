@@ -28,13 +28,14 @@ from aftertalk.pii.rules.units import is_amount_or_time
 
 MIN_DIGITS = 9
 
-# Digit groups joined by 1-3 separators (space, comma, dot, hyphen, slash), at most 30 groups. Optional lead: an
+# Digit groups joined by 1-5 separators (space, comma, dot, hyphen, slash, an ellipsis: "92 07... 15 09 876"), at most
+# 30 groups. One character class, so each separator has one way to match and a failed match never backtracks into it. Optional lead: an
 # uppercase country/IBAN prefix glued or spaced ("PL 61", "DE123"), or a phone prefix ("+48", "plus 48", "плюс 380",
 # "0048").
 SPOKEN_NUMBER = re.compile(
     r"(?<![\w+])"
     r"(?P<lead>[A-Z]{2}\s?(?=\d)|[A-Z](?=\d)|(?:\+|[Pp]lus\s+|[Пп]люс\s+|00)(?=\d))?"
-    r"\d{1,30}(?:[ .,\-/]{1,3}\d{1,30}){0,29}"
+    r"\d{1,30}(?:[ .,\-/…]{1,5}\d{1,30}){0,29}"
     r"(?![\w])"
 )
 # Polish ID card "ABC 123456" / "ABC 12 34 56" and passport "EA 1234567", as speech-to-text spaces them; a number word
@@ -67,6 +68,13 @@ CARD_IDENTIFIER_SCORE = 0.8
 # own. Upper case only, so "nr.123456789012" stays a number.
 _CODE_BEFORE = re.compile(r"[A-Z0-9][\-./_]$")
 _CODE_AFTER = re.compile(r"[\-./_][A-Z]")
+# A round number before a word is a count ("1 500 000 000 osób", "38 000 000 mieszkańców").
+_COUNT_NOUN_AFTER = re.compile(r"\s{1,3}[^\W\d_]{2,}")
+# Opening hours: "Godziny 8 16 9 17 10 18", "Öffnungszeiten 8 16", "hours 9 17 10 18".
+_HOURS_BEFORE = re.compile(
+    r"(?<!\w)(?:godzin\w*|hours?|uhr|öffnungszeit\w*|oeffnungszeit\w*|sprechzeit\w*|годин\w*|часы|графік\w*)",
+    re.IGNORECASE,
+)
 
 
 def _id_document_type(text: str, start: int, end: int) -> str | None:
@@ -83,8 +91,8 @@ def _id_document_type(text: str, start: int, end: int) -> str | None:
 # The series of a document as speech-to-text may write it: lower case, or in Cyrillic ("paszport numer fk 583021").
 _SERIES_BEFORE = re.compile(r"(?<!\w)([^\W\d_]{2,3})[\s\-]{1,2}$")
 NOT_A_SERIES_WORD = frozenset(
-    "nr no to jest mam ma na od do ten ta tu i a o w z dla moj mój mam tak numer is the my it id ist der die das und "
-    "nein ja was now bei ale nie czy ma się też już not and but or war bin hat це є мій моя та так ні на мм ее".split()
+    "nr no to jest mam ma na od do ten ta tu i a o w z dla moj mój tak numer is the my it id ist der die das und "
+    "nein ja was now bei ale nie czy się też już not and but or war bin hat це є мій моя та так ні на мм ее".split()
 )
 
 
@@ -142,6 +150,14 @@ def _is_card_identifier(text: str, match: re.Match[str]) -> bool:
     return has_card_word(text, match.start())
 
 
+def _is_count(text: str, end: int, groups: list[str]) -> bool:
+    return len(groups) > 1 and groups[-1] == "000" and _COUNT_NOUN_AFTER.match(text, end) is not None
+
+
+def _is_hours(text: str, start: int, groups: list[str]) -> bool:
+    return all(len(g) <= 2 and int(g) <= 24 for g in groups) and _HOURS_BEFORE.search(lead(text, start, 40)) is not None
+
+
 def _is_code_part(text: str, start: int, end: int) -> bool:
     return _CODE_BEFORE.search(text, max(0, start - 2), start) is not None or _CODE_AFTER.match(text, end) is not None
 
@@ -195,7 +211,7 @@ def find_numbers(text: str) -> list[Hit]:
         if short is not None:
             hits.append(Hit(_with_series(text, match.start()), match.end(), short, SHORT_DOCUMENT_SCORE))
     for match in SPOKEN_NUMBER.finditer(text):
-        span = match.group(0).rstrip(" .,-/")
+        span = match.group(0).rstrip(" .,-/…")
         number_lead = match.group("lead") or ""
         start = match.start()
         if number_lead.strip() in _LABEL_LEADS:  # "Steuer-ID 86 095 742 719": a label, not a country prefix
@@ -212,8 +228,13 @@ def find_numbers(text: str) -> list[Hit]:
             label in CHECKSUM_TYPES and (has_identifier_word(text, start) or _shape_veto_only(span, groups, following))
         ):
             continue
-        if label == GENERIC and (_is_code_part(text, start, start + len(span)) or _counting(groups)):
-            continue  # "SKU-1234567890", "1 2 3 4 5 6 7 8 9 10 11"
+        if label == GENERIC and (
+            _is_code_part(text, start, start + len(span))
+            or _counting(groups)
+            or _is_count(text, start + len(span), groups)
+            or _is_hours(text, start, groups)
+        ):
+            continue  # "SKU-1234567890", "1 2 3 4 5 6 7 8 9 10 11", "38 000 000 mieszkańców", "Godziny 8 16 9 17"
         kind = TYPES.get(label)
         if kind is not None:
             # A German/Ukrainian tax number was chosen over the Polish reading by a tax word.
