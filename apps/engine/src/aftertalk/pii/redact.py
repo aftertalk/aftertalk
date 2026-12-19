@@ -88,17 +88,25 @@ def _merge_same_type(ranges: list[_Range]) -> list[_Range]:
 
 def _resolve(ranges: list[_Range]) -> list[_Range]:
     """Overlapping ranges become one range covering all their words, typed by the highest score (a rule wins a tie)."""
+
+    # The ranges that overlap one another, directly or through others, form one run of words with no gap: sweep them
+    # in word order and keep, per run, the type of its best range.
+    def rank(r: _Range) -> tuple[float, bool, int, int]:
+        return (-r.score, not r.rule, r.first, -(r.last - r.first))
+
     kept: list[_Range] = []
-    for r in sorted(ranges, key=lambda r: (-r.score, not r.rule, r.first, -(r.last - r.first))):
-        hits = [k for k in kept if not (r.last < k.first or r.first > k.last)]
-        if not hits:
-            kept.append(_Range(r.first, r.last, r.type, r.score, r.rule))
+    best: _Range | None = None
+    for r in sorted(ranges, key=lambda r: (r.first, r.last)):
+        current = kept[-1] if kept else None
+        if current is not None and best is not None and r.first <= current.last:
+            current.last = max(current.last, r.last)
+            if rank(r) < rank(best):
+                best = r
+                current.type, current.score, current.rule = r.type, r.score, r.rule
             continue
-        winner = hits[0]  # kept in priority order, so the first hit outranks the others and r
-        for k in [r, *hits[1:]]:
-            winner.first, winner.last = min(winner.first, k.first), max(winner.last, k.last)
-        kept = [k for k in kept if k is winner or all(k is not h for h in hits)]
-    return sorted(kept, key=lambda r: r.first)
+        best = r
+        kept.append(_Range(r.first, r.last, r.type, r.score, r.rule))
+    return kept
 
 
 def _spans_per_turn(texts: list[str], find_rules: Find, find_names: Find) -> list[list[Span]]:
