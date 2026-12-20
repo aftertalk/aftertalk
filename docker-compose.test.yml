@@ -1,0 +1,14 @@
+# CI and keyless demos: docker-compose.dev.yml plus the fake providers (item 80b).
+#   docker compose -f docker-compose.test.yml up -d --build --wait
+# Point the speech, language-model and diarization connections at http://fake-providers:8000/v1
+# with any key. Only recorded requests get an answer; see tests/fake-providers/.
+name: aftertalk-test
+
+include:
+  - docker-compose.dev.yml
+
+services:
+  fake-providers:
+    build:
+      context: tests/fake-providers
+    # Not published: only the engine reaches it, on the compose network.
