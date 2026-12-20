@@ -16,8 +16,9 @@ what the parts are and how they talk, see [architecture.md](architecture.md).
   `linux/amd64` only; ARM servers (AWS Graviton, Ampere, Apple silicon) are not
   supported yet. No GPU is needed.
 - **Docker Engine with Compose 2.24 or newer.** Check with `docker compose version`.
-- **Disk.** The images take about 2.6 GB (web 0.4 GB, engine 2.2 GB; a first
-  download of about 550 MB). Recordings are kept as uploaded, up to 500 MB
+- **Disk.** The images take up to about 4.7 GB: web 0.4 GB and engine 4.3 GB, of
+  which 1.2 GB is the name detection model used for redaction. The first
+  download is about 1.5 GB. Recordings are kept as uploaded, up to 500 MB
   each, until the call is deleted. Plan for the database and backups on top.
 - **Memory and CPU.** Not measured yet. The figures for a 4-hour two-channel
   call will be here before the first release. By default the engine works on
