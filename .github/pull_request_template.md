@@ -15,7 +15,7 @@
 - [ ] Tried by hand: <!-- what you ran and saw, or "not needed" -->
 - [ ] Security and general review done, findings fixed in this PR
 
-CI also runs `next build` and the full stack with `docker compose -f docker-compose.dev.yml up --wait`.
+CI also runs `next build` and the full stack with the fake providers, `docker compose -f docker-compose.test.yml up --wait`.
 
 ## Rules this PR keeps (selected from `CLAUDE.md`)
 

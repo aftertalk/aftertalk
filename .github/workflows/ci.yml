@@ -60,8 +60,8 @@ jobs:
         with:
           version: '0.12.24'
       - run: uv sync --frozen --project apps/engine
-      - run: uv run --project apps/engine ruff check apps/engine
-      - run: uv run --project apps/engine ruff format --check apps/engine
+      - run: uv run --project apps/engine ruff check --config apps/engine/pyproject.toml apps/engine tests/fake-providers
+      - run: uv run --project apps/engine ruff format --check --config apps/engine/pyproject.toml apps/engine tests/fake-providers
       - run: uv run --project apps/engine pytest apps/engine
 
   # The [audio] extra (torch, silero-vad): the real voice-detection test and the split pipeline with Silero.
@@ -77,15 +77,20 @@ jobs:
         run: uv run --frozen --project apps/engine --extra audio python -c "import torch, silero_vad"
       - run: uv run --frozen --project apps/engine --extra audio pytest apps/engine
 
+  # docker-compose.test.yml: the dev services plus the fake providers (item 80b).
   compose:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - name: Build and start all services
-        run: docker compose -f docker-compose.dev.yml up -d --build --wait --wait-timeout 300
+        run: docker compose -f docker-compose.test.yml up -d --build --wait --wait-timeout 300
+      - name: The engine reaches the fake providers
+        run: >-
+          docker compose -f docker-compose.test.yml exec -T engine python -c
+          "import urllib.request; urllib.request.urlopen('http://fake-providers:8000/v1/models')"
       - name: Show service state
         if: always()
-        run: docker compose -f docker-compose.dev.yml ps -a && docker compose -f docker-compose.dev.yml logs --tail 50
+        run: docker compose -f docker-compose.test.yml ps -a && docker compose -f docker-compose.test.yml logs --tail 50
 
   # The public repo creates the stub files in apps/web/ee/ once and never edits them.
   # Skipped in the commercial fork, which replaces them.
