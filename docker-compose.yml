@@ -20,10 +20,15 @@ services:
   engine:
     image: ghcr.io/aftertalk/aftertalk-engine:${AFTERTALK_VERSION:-0.0.0}
     restart: unless-stopped
-    env_file: .env
+    # Only the settings the engine reads, never the whole .env: the engine never sees the database password,
+    # BETTER_AUTH_SECRET or SECRETS_KEY. Compose takes the values from .env.
     environment:
       DATA_DIR: /data
       WEB_URL: http://web:3000
+      ENGINE_CALLBACK_SECRET: ${ENGINE_CALLBACK_SECRET:?set ENGINE_CALLBACK_SECRET in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BLOCK_PRIVATE_ADDRESSES: ${BLOCK_PRIVATE_ADDRESSES:-false}
+      PROVIDER_PROXY: ${PROVIDER_PROXY:-}
     volumes:
       - data:/data
     healthcheck:
