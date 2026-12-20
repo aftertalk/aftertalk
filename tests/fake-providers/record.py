@@ -1,8 +1,13 @@
 """Run the fake providers in record mode (item 80a).
 
 Every request without a recording is sent to the real provider and the answer is saved in `recordings/`. Point the
-speech, language-model and diarization connections at http://<this host>:8000/v1 with any key, process the sample
-calls, then commit the new files.
+speech, language-model and diarization connections at this server with the record token it prints as their API key,
+process the sample calls, then commit the new files. Record only the synthetic or consented calls in `samples/`:
+the recordings are public.
+
+An engine in docker-compose reaches this server at http://host.docker.internal:8000/v1 (on Linux, start with
+`--host 0.0.0.0` and add `extra_hosts: ["host.docker.internal:host-gateway"]` to the engine). The token keeps anyone
+else on the network from spending your keys through it.
 
 The real keys come from your environment and never leave this process for anything but the provider:
 
@@ -16,6 +21,7 @@ The real keys come from your environment and never leave this process for anythi
 
 import argparse
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -31,6 +37,8 @@ def main() -> None:
     if missing:
         print("No key for: " + ", ".join(missing) + ". Those requests will fail.", file=sys.stderr)
     os.environ["FAKE_RECORD"] = "1"
+    os.environ.setdefault("FAKE_RECORD_TOKEN", secrets.token_urlsafe(24))
+    print(f"Record token (the API key for every connection): {os.environ['FAKE_RECORD_TOKEN']}", file=sys.stderr)
     sys.path.insert(0, str(Path(__file__).parent))
     uvicorn.run("app:app", host=args.host, port=args.port, access_log=False)
 

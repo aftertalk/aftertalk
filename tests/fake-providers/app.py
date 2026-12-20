@@ -9,13 +9,15 @@ pyannote.ai job flow (`/v1/media/input`, the upload, `/v1/diarize`, `/v1/jobs/{i
 
 A request without a recording gets a 500 that names the missing key. The model names `fail-500`, `fail-429` and
 `slow` make a request fail or stall, for tests. In record mode (`record.py`) a missing recording is fetched from the
-real provider, with the key from the developer's environment, and saved.
+real provider, with the key from the developer's environment, and saved; every request must then carry the record
+token as its API key, so that nobody else can spend the developer's key through it.
 
 For tests and keyless demos only: no authentication, state kept in memory, never exposed outside the compose network.
 """
 
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import sys
@@ -47,8 +49,9 @@ class _Bounded(OrderedDict[str, Any]):
 
 
 _media: _Bounded = _Bounded()  # media:// address -> upload token
-_uploads: _Bounded = _Bounded()  # upload token -> audio key (and, in record mode, the bytes)
-_jobs: _Bounded = _Bounded()  # job id -> audio key
+_uploads: _Bounded = _Bounded()  # upload token -> (audio key, the bytes in record mode until a job takes them)
+_jobs: _Bounded = _Bounded()  # job id -> (audio key, bytes or None, the engine's /diarize body)
+KINDS = ("transcription", "chat", "diarization")
 
 
 # Keys and recordings
@@ -65,14 +68,14 @@ def chat_key(model: Any, messages: Any) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def _path(key: str) -> Path:
-    if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
-        raise ValueError("not a SHA-256 key")
-    return RECORDINGS / f"{key}.json"
+def _path(kind: str, key: str) -> Path:
+    if kind not in KINDS or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+        raise ValueError("not a recording kind and SHA-256 key")
+    return RECORDINGS / f"{kind}-{key}.json"
 
 
-def load(key: str) -> dict[str, Any] | None:
-    path = _path(key)
+def load(kind: str, key: str) -> dict[str, Any] | None:
+    path = _path(kind, key)
     if not path.is_file():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
@@ -81,7 +84,7 @@ def load(key: str) -> dict[str, Any] | None:
 def save(key: str, kind: str, model: str | None, status: int, body: Any, content_type: str) -> None:
     RECORDINGS.mkdir(parents=True, exist_ok=True)
     record = {"kind": kind, "model": model, "status": status, "content_type": content_type, "body": body}
-    _path(key).write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _path(kind, key).write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def replay(record: dict[str, Any]) -> Response:
@@ -147,7 +150,23 @@ def parse_form(content_type: str, body: bytes) -> tuple[dict[str, list[str]], by
 
 
 def recording() -> bool:
-    return os.environ.get("FAKE_RECORD") == "1"
+    if os.environ.get("FAKE_RECORD") != "1":
+        return False
+    if not os.environ.get("FAKE_RECORD_TOKEN"):
+        raise RuntimeError("record mode needs FAKE_RECORD_TOKEN")
+    return True
+
+
+@app.middleware("http")
+async def record_token(request: Request, call_next: Any) -> Response:
+    """In record mode only the holder of the token may spend the real keys. The upload address carries its own
+    unguessable token and, like pyannote's presigned URL, gets no key."""
+    path = request.url.path
+    if recording() and path.startswith("/v1/") and not path.startswith("/v1/upload/"):
+        expected = f"Bearer {os.environ['FAKE_RECORD_TOKEN']}".encode()
+        if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected):
+            return error(401, "Record mode: use the record token as the API key", "invalid_api_key")
+    return await call_next(request)
 
 
 def upstream(name: str) -> tuple[str, str]:
@@ -190,20 +209,29 @@ async def record_chat(key: str, payload: dict[str, Any]) -> Response:
     return replay({"status": response.status_code, "body": body, "content_type": content_type})
 
 
-async def record_diarization(key: str, data: bytes) -> Response:
+async def record_diarization(key: str, data: bytes, engine_body: dict[str, Any]) -> Response:
+    """The whole pyannote flow with the engine's own /diarize body (its model and options), on the real service."""
     base, secret = upstream("PYANNOTE")
     auth = {"Authorization": f"Bearer {secret}"}
     media = f"media://aftertalk-fake/{key[:32]}"
-    async with httpx.AsyncClient(timeout=600) as client:
-        address = (await client.post(f"{base}/media/input", headers=auth, json={"url": media})).raise_for_status()
-        (await client.put(address.json()["url"], content=data)).raise_for_status()
-        body = {"url": media, "model": "precision-2", "exclusive": True}
-        job = (await client.post(f"{base}/diarize", headers=auth, json=body)).raise_for_status().json()["jobId"]
-        while True:
-            result = (await client.get(f"{base}/jobs/{job}", headers=auth)).raise_for_status().json()
-            if result.get("status") in ("succeeded", "failed", "canceled"):
-                break
-            await asyncio.sleep(5)
+    step = "media/input"
+    try:
+        async with httpx.AsyncClient(timeout=600) as client:
+            address = (await client.post(f"{base}/media/input", headers=auth, json={"url": media})).raise_for_status()
+            step = "upload"  # the presigned URL carries a signature: never in an error or a log
+            (await client.put(address.json()["url"], content=data)).raise_for_status()
+            step = "diarize"
+            body = {**engine_body, "url": media}
+            job = (await client.post(f"{base}/diarize", headers=auth, json=body)).raise_for_status().json()["jobId"]
+            step = "jobs"
+            while True:
+                result = (await client.get(f"{base}/jobs/{job}", headers=auth)).raise_for_status().json()
+                if result.get("status") in ("succeeded", "failed", "canceled"):
+                    break
+                await asyncio.sleep(5)
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+        return error(502, f"Recording from pyannote failed at {step} (status {status})", "upstream_failed")
     if result.get("status") == "succeeded":
         save(key, "diarization", None, 200, result, "application/json")
     return JSONResponse(result)
@@ -240,7 +268,7 @@ async def transcriptions(request: Request) -> Response:
     if (answer := await failure((fields.get("model") or [None])[0])) is not None:
         return answer
     key = audio_key(data)
-    if (record := load(key)) is not None:
+    if (record := load("transcription", key)) is not None:
         return replay(record)
     if recording():
         return await record_transcription(key, fields, data, meta)
@@ -249,28 +277,40 @@ async def transcriptions(request: Request) -> Response:
 
 @app.post("/v1/chat/completions")
 async def chat(request: Request) -> Response:
-    try:
-        payload = json.loads(await request.body())
-    except ValueError:
-        return error(400, "The body is not JSON", "invalid_request")
-    if not isinstance(payload, dict):
-        return error(400, "The body is not a JSON object", "invalid_request")
+    payload = await json_object(request)
+    if isinstance(payload, Response):
+        return payload
     if payload.get("stream"):
         return error(400, "The fake providers do not stream", "invalid_request")
     if (answer := await failure(payload.get("model"))) is not None:
         return answer
     key = chat_key(payload.get("model"), payload.get("messages"))
-    if (record := load(key)) is not None:
+    if (record := load("chat", key)) is not None:
         return replay(record)
     if recording():
         return await record_chat(key, payload)
     return missing("chat", key)
 
 
+async def json_object(request: Request) -> dict[str, Any] | Response:
+    body = await read_body(request)
+    if body is None:
+        return error(413, "Body too large", "too_large")
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return error(400, "The body is not JSON", "invalid_request")
+    if not isinstance(payload, dict):
+        return error(400, "The body is not a JSON object", "invalid_request")
+    return payload
+
+
 @app.post("/v1/media/input")
 async def media_input(request: Request) -> Response:
-    payload = await request.json()
-    media = payload.get("url") if isinstance(payload, dict) else None
+    payload = await json_object(request)
+    if isinstance(payload, Response):
+        return payload
+    media = payload.get("url")
     if not isinstance(media, str) or not media.startswith("media://"):
         return error(400, "url must be a media:// address", "invalid_request")
     token = uuid.uuid4().hex
@@ -291,13 +331,17 @@ async def upload(token: str, request: Request) -> Response:
 
 @app.post("/v1/diarize")
 async def diarize(request: Request) -> Response:
-    payload = await request.json()
-    media = payload.get("url") if isinstance(payload, dict) else None
+    payload = await json_object(request)
+    if isinstance(payload, Response):
+        return payload
+    media = payload.get("url")
     token = _media.get(media) if isinstance(media, str) else None
     if token is None or token not in _uploads:
         return error(400, "Nothing was uploaded to this media address", "invalid_request")
     job = str(uuid.uuid4())
-    _jobs[job] = _uploads[token]
+    key, data = _uploads[token]
+    _uploads[token] = (key, None)  # the bytes move to the job, never held twice
+    _jobs[job] = (key, data, payload)
     return JSONResponse({"jobId": job, "status": "created"})
 
 
@@ -305,9 +349,13 @@ async def diarize(request: Request) -> Response:
 async def job_status(job: str) -> Response:
     if job not in _jobs:
         return error(404, "Unknown job", "not_found")
-    key, data = _jobs[job]
-    if (record := load(key)) is not None:
+    key, data, body = _jobs[job]
+    if (record := load("diarization", key)) is not None:
+        _jobs[job] = (key, None, body)
         return replay(record)
     if recording() and data is not None:
-        return await record_diarization(key, data)
+        answer = await record_diarization(key, data, body)
+        if answer.status_code == 200:
+            _jobs[job] = (key, None, body)
+        return answer
     return missing("diarization", key)

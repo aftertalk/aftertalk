@@ -69,7 +69,16 @@ def test_chat_key_is_canonical(fake: ModuleType) -> None:
 
 def test_a_bad_key_never_becomes_a_path(fake: ModuleType) -> None:
     with pytest.raises(ValueError):
-        fake.load("../../etc/passwd")
+        fake.load("chat", "../../etc/passwd")
+    with pytest.raises(ValueError):
+        fake.load("../chat", "0" * 64)
+
+
+def test_the_same_bytes_keep_one_recording_per_kind(fake: ModuleType, client: TestClient) -> None:
+    key = fake.audio_key(b"RIFF-audio")
+    record(fake, key, {"text": "spoken"}, kind="transcription")
+    record(fake, key, {"status": "succeeded", "output": {}}, kind="diarization", model=None)
+    assert client.post("/v1/audio/transcriptions", **form()).json() == {"text": "spoken"}
 
 
 # Replay
@@ -150,6 +159,20 @@ def test_streaming_and_bad_bodies_are_refused(client: TestClient) -> None:
     assert client.post("/v1/chat/completions", json={"model": "m1", "messages": [], "stream": True}).status_code == 400
     assert client.post("/v1/chat/completions", content=b"not json").status_code == 400
     assert client.post("/v1/chat/completions", json=[1]).status_code == 400
+    assert client.post("/v1/media/input", content=b"not json").status_code == 400
+    assert client.post("/v1/diarize", content=b"[").status_code == 400
+
+
+def test_record_mode_needs_the_token(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_RECORD", "1")
+    monkeypatch.setenv("FAKE_RECORD_TOKEN", "any-key")
+    monkeypatch.setenv("FAKE_RECORD_TOKEN", "the-token")
+    body = {"model": "m1", "messages": []}
+    for headers in ({}, {"Authorization": "Bearer wrong"}):
+        response = client.post("/v1/chat/completions", json=body, headers=headers)
+        assert response.status_code == 401
+    assert client.get("/v1/models", headers={"Authorization": "Bearer the-token"}).status_code == 200
+    assert client.get("/healthz").status_code == 200
 
 
 # The engine's adapters against the fake, recorded from the local fakes and replayed without them
@@ -211,6 +234,7 @@ def test_transcribe_records_then_replays(
         f'diarization: {{base_url: "{served.base_url}", api_key: "${{K}}"}}\n'
     )
     monkeypatch.setenv("FAKE_RECORD", "1")
+    monkeypatch.setenv("FAKE_RECORD_TOKEN", "any-key")
     monkeypatch.setenv("FAKE_UPSTREAM_SPEECH_URL", fake_speech.base_url)
     monkeypatch.setenv("FAKE_UPSTREAM_SPEECH_KEY", "real-speech-key")
     monkeypatch.setenv("FAKE_UPSTREAM_PYANNOTE_URL", fake_pyannote.base_url)
@@ -220,6 +244,10 @@ def test_transcribe_records_then_replays(
     kinds = sorted(json.loads(p.read_text())["kind"] for p in fake.RECORDINGS.glob("*.json"))
     assert kinds == ["diarization", "transcription"]
     assert fake_speech.seen[0].headers["authorization"] == "Bearer real-speech-key"
+    diarize = fake_pyannote.requests("diarize")
+    assert (
+        diarize[0].json["model"] == "community-1" and diarize[0].headers["authorization"] == "Bearer real-pyannote-key"
+    )
 
     # Replay: record mode off, and the upstream fakes would now fail every request.
     monkeypatch.delenv("FAKE_RECORD")
@@ -244,6 +272,7 @@ def test_llm_check_records_then_replays(
 ) -> None:
     connections = f'llm:\n  default: {{adapter: openai-compatible, base_url: "{served.base_url}", api_key: "${{K}}", model: m1}}\n'
     monkeypatch.setenv("FAKE_RECORD", "1")
+    monkeypatch.setenv("FAKE_RECORD_TOKEN", "any-key")
     monkeypatch.setenv("FAKE_UPSTREAM_LLM_URL", fake_llm.base_url)
     monkeypatch.setenv("FAKE_UPSTREAM_LLM_KEY", "real-llm-key")
     first = invoke(tmp_path, connections, "--json", "providers", "test", "--kind", "llm")
