@@ -16,10 +16,14 @@ what the parts are and how they talk, see [architecture.md](architecture.md).
   `linux/amd64` only; ARM servers (AWS Graviton, Ampere, Apple silicon) are not
   supported yet. No GPU is needed.
 - **Docker Engine with Compose 2.24 or newer.** Check with `docker compose version`.
-- **Disk.** The images take up to about 4.7 GB: web 0.4 GB and engine 4.3 GB, of
-  which 1.2 GB is the name detection model used for redaction. The first
-  download is about 1.5 GB. Recordings are kept as uploaded, up to 500 MB
-  each, until the call is deleted. Plan for the database and backups on top.
+- **Disk.** Plan for 15 GB for the images. One version takes about 5 GB, most
+  of it the engine, which carries the name detection model used for
+  redaction, and an upgrade holds two versions until you remove the old one
+  (see [Upgrades](#upgrades)). The exact sizes of each version are in its
+  release notes. Recordings, the database and backups come on top: recordings
+  are kept as uploaded, up to 500 MB each, until the call is deleted. A 20 GB
+  disk is too small for real use; start from about 40 GB, or keep `/data` on a
+  separate volume.
 - **Memory and CPU.** Not measured yet. The figures for a 4-hour two-channel
   call will be here before the first release. By default the engine works on
   two jobs at once (`ENGINE_MAX_CONCURRENT_JOBS`).
@@ -228,6 +232,14 @@ unreadable. Behind Caddy, check `TRUSTED_PROXIES` again afterwards (see
 Web applies database changes each time it starts, before it serves anything.
 There is no downgrade: to go back, restore the backup taken before the
 upgrade.
+
+The old images stay on disk until you remove them. Once the new version
+works, delete them by version (`docker image prune -a` would also delete the
+unused images of everything else on the server):
+
+```sh
+docker image rm ghcr.io/aftertalk/aftertalk-web:OLD ghcr.io/aftertalk/aftertalk-engine:OLD
+```
 
 ## Locked out
 
