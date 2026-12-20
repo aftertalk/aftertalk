@@ -7,7 +7,9 @@ name: Release
 # docker-compose.yml runs the version set in AFTERTALK_VERSION. :latest moves only to the highest
 # stable version: a pre-release (v0.1.0-rc.1) or a later fix on an older line leaves it alone.
 # A version already in the registry is never replaced. If a run fails after pushing one image,
-# delete that package version on GitHub before running it again.
+# delete that package version on GitHub before running it again. A GitHub release for the tag then
+# lists both image sizes in its notes; a release you drafted by hand keeps its text and gets the
+# table added.
 #
 #   git tag -a v0.1.0 -m "Aftertalk 0.1.0" && git push origin v0.1.0
 
@@ -17,7 +19,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: release
@@ -29,6 +30,13 @@ jobs:
     if: github.repository == 'aftertalk/aftertalk'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      latest: ${{ steps.version.outputs.latest }}
+      sizes: ${{ steps.sizes.outputs.table }}
     env:
       REGISTRY: ghcr.io/aftertalk
     steps:
@@ -131,8 +139,11 @@ jobs:
             fi
           done
 
-      # docs/self-hosting.md quotes these sizes; the summary keeps them with each release.
-      - name: Record the image sizes
+      # The table for the release notes. The download size is read from the registry; the unpacked
+      # size is this runner's (overlay2). Docker's containerd image store keeps both copies, so a
+      # server using it needs about the sum of the two.
+      - name: Measure the image sizes
+        id: sizes
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -148,9 +159,9 @@ jobs:
             jq '[.layers[].size] | add' <<<"$raw"
           }
           {
-            echo "## Aftertalk $VERSION"
+            echo "## Image sizes"
             echo
-            echo "| Image | Download (compressed) | On disk |"
+            echo "| Image | Download (compressed) | Unpacked (overlay2) |"
             echo "| --- | --- | --- |"
             for service in web engine; do
               image="$REGISTRY/aftertalk-$service:$VERSION"
@@ -158,4 +169,42 @@ jobs:
               unpacked=$(docker image inspect --format '{{.Size}}' "aftertalk-$service:release")
               echo "| \`$image\` | $(numfmt --to=iec --suffix=B "$compressed") | $(numfmt --to=iec --suffix=B "$unpacked") |"
             done
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > sizes.md
+          cat sizes.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "table<<SIZES_EOF"
+            cat sizes.md
+            echo "SIZES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  # A separate job, so that only this step can write to the repository (create the release).
+  release:
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release, or add the sizes to one drafted by hand
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.images.outputs.version }}
+          LATEST: ${{ needs.images.outputs.latest }}
+          SIZES: ${{ needs.images.outputs.sizes }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            body=$(gh release view "$TAG" --json body --jq .body)
+            if grep -q '^## Image sizes' <<<"$body"; then
+              echo "The release notes already list the image sizes"
+              exit 0
+            fi
+            printf '%s\n\n%s\n' "$body" "$SIZES" > notes.md
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            printf '%s\n' "$SIZES" > notes.md
+            flags=(--verify-tag --title "Aftertalk $VERSION" --notes-file notes.md --latest="$LATEST")
+            [[ "$VERSION" == *-* ]] && flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}"
+          fi
