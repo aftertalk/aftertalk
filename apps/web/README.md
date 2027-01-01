@@ -17,6 +17,22 @@ pnpm --filter web typecheck
 pnpm --filter web format       # prettier
 ```
 
+The end-to-end test (`tests/e2e/compose.spec.ts`, Playwright) drives all three services in a
+browser: `/setup`, two-factor sign-in, provider connections, an upload, the result, a quote and
+"Process again". It needs a database without users, so remove the volumes first:
+
+```sh
+docker compose -f docker-compose.dev.yml down -v
+docker compose -f docker-compose.dev.yml up -d --build --wait
+pnpm exec playwright install chromium   # once
+pnpm test:e2e
+```
+
+`E2E_BASE_URL` (default `http://localhost:3000`) must equal web's `PUBLIC_URL`, and `E2E_COMPOSE`
+(default `docker compose -f docker-compose.dev.yml`) is the command the test reads web's log
+with, for the setup token. `down -v` also deletes the dev database that Jest uses; it is created
+again on the next start.
+
 ## Layout
 
 ```
