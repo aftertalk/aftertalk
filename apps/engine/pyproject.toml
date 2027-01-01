@@ -24,13 +24,14 @@ server = [
 ]
 # Voice detection for two-channel calls.
 audio = [
-    "torch>=2.8.0",
+    # torch 2.16 removed torch.jit.load, which silero-vad 6.x uses to load its model.
+    "torch>=2.8.0,<2.16",
     "torchaudio>=2.8.0",
     "silero-vad>=6.2.3,<7.0.0",
 ]
 # Name detection for redaction.
 pii = [
-    "torch>=2.8.0",
+    "torch>=2.8.0,<2.16",
     "gliner==0.2.30",
     # gliner's tokenizer cannot be loaded by transformers 5 (spike Q1).
     "transformers>=4.57.6,<5",
