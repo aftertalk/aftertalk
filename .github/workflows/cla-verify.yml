@@ -1,0 +1,109 @@
+name: CLA verify
+
+# The verdict that counts. The "cla" job in cla.yml runs on pull_request, so a
+# pull request can change that file and make its own check pass. This workflow
+# starts when that run has finished, always runs the version on main, works
+# out again who has signed, and writes the result as the commit status
+# "cla/verified". That status is the one to require on main, not the "cla" job.
+# It also posts the request to sign.
+#
+# It reads the pull request through the API only: never its code or artifacts.
+# Do not add a checkout step here.
+
+on:
+  workflow_run:
+    workflows: [CLA]
+    types: [completed]
+
+permissions: {}
+
+env:
+  # Keep these four in step with cla.yml.
+  SIGNATURES_PATH: signatures/v1/cla.json
+  SIGNATURES_BRANCH: cla-signatures
+  SIGN_PHRASE: I have read the CLA Document and I hereby sign the CLA
+  # GitHub user ids: mmthatsagoodcoffee, kacperkadziolka.
+  MAINTAINER_IDS: '[78693065, 98182217]'
+
+jobs:
+  verify:
+    name: Verify signatures
+    # Whatever the pull request's own run concluded: it is not trusted.
+    if: github.repository == 'aftertalk/aftertalk' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      # Branch name and owner come from the pull request: they arrive in environment variables
+      # and are only passed to the API as query values.
+      - name: Work out who has signed and set the status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          marker='<!-- aftertalk-cla -->'
+
+          if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Unexpected head commit id."
+            exit 1
+          fi
+
+          # The open pull request from that branch whose head is the commit the run was for.
+          pull=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" \
+            | jq -c --arg sha "$HEAD_SHA" '[.[] | select(.head.sha == $sha)][0] // empty')
+          if [ -z "$pull" ]; then
+            echo "No open pull request for $HEAD_SHA (closed, or pushed to since); nothing to do."
+            exit 0
+          fi
+          pr=$(jq -r '.number' <<< "$pull")
+
+          set_status() {
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+              -f context=cla/verified -f state="$1" -f description="$2" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          }
+
+          # An unreadable file counts as "nobody has signed": the check fails closed.
+          signed=$(gh api "repos/$GITHUB_REPOSITORY/contents/$SIGNATURES_PATH?ref=$SIGNATURES_BRANCH" \
+            -H "Accept: application/vnd.github.raw+json" | jq -c '[.signedContributors[].id]') || signed='[]'
+
+          # The account that opened the pull request always counts: it cannot be faked, unlike
+          # the author of a commit, which is whatever e-mail address the commit carries.
+          people=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pr/commits" \
+            --jq '.[] | {id: .author.id, login: .author.login, sha: .sha[0:7]}' | jq -s -c \
+            --argjson author "$(jq -c '{id: .user.id, login: .user.login, sha: "pull request"}' <<< "$pull")" '. + [$author]')
+
+          unlinked=$(jq -r '[.[] | select(.id == null) | .sha] | join(", ")' <<< "$people")
+          missing=$(jq -r --argjson signed "$signed" --argjson maintainers "$MAINTAINER_IDS" \
+            '[.[] | select(.id != null) | select(.id as $id | ($signed + $maintainers) | index($id) | not) | .login] | unique | join(", ")' <<< "$people")
+
+          if [ -z "$unlinked" ] && [ -z "$missing" ]; then
+            set_status success "Everyone who wrote this pull request has signed the CLA"
+            echo "cla/verified: success for #$pr at $HEAD_SHA."
+            exit 0
+          fi
+
+          description="Not signed: ${missing:-nobody}. Commits without a GitHub account: ${unlinked:-none}"
+          set_status failure "${description:0:140}"
+          echo "cla/verified: failure for #$pr at $HEAD_SHA. $description"
+
+          already=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
+            | jq -s --arg marker "$marker" '[.[][] | select(.body | contains($marker))] | length')
+          if [ "$already" -gt 0 ]; then
+            echo "The request to sign is already on pull request #$pr."
+            exit 0
+          fi
+
+          body="$marker
+          Thank you for the pull request. Before it can be merged, everyone who wrote a commit in it, and whoever opened it, signs the [contributor licence agreement]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/CLA.md). Read it, then reply here with exactly this sentence:
+
+          > $SIGN_PHRASE
+
+          You sign once; it covers your later contributions too. The status \`cla/verified\` on the pull request turns green when everyone has signed; comment \`recheck\` to run it again."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f body="$body" > /dev/null
+          echo "Asked for the signature on pull request #$pr."
