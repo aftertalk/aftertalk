@@ -24,13 +24,14 @@ services:
     build:
       context: .
       dockerfile: docker/engine.Dockerfile
-    env_file:
-      - path: .env
-        required: false
+    # Only the settings the engine reads, never the whole .env (see docker-compose.yml).
     environment:
       DATA_DIR: /data
       WEB_URL: http://web:3000
       ENGINE_CALLBACK_SECRET: ${ENGINE_CALLBACK_SECRET:-dev-callback-secret-change-me}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BLOCK_PRIVATE_ADDRESSES: ${BLOCK_PRIVATE_ADDRESSES:-false}
+      PROVIDER_PROXY: ${PROVIDER_PROXY:-}
       # Every job gets a fixed result until the pipeline is wired in phase 4.
       ENGINE_STUB_PIPELINE: '1'
     volumes:
