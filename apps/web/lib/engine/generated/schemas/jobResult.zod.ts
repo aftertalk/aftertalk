@@ -141,7 +141,7 @@ export const JobResult = zod.object({
   "pii_ranges": zod.union([zod.array(zod.object({
   "start_word": zod.int().min(jobResultPiiRangesOneItemStartWordMin),
   "end_word": zod.int().min(jobResultPiiRangesOneItemEndWordMin),
-  "type": zod.enum(['PERSON', 'PHONE', 'EMAIL', 'IBAN', 'CREDIT_CARD', 'PESEL', 'NIP', 'REGON', 'ID_CARD', 'POSTAL_CODE', 'LOCATION', 'ORGANIZATION', 'DATE_TIME', 'IP_ADDRESS', 'URL']),
+  "type": zod.enum(['PERSON', 'PHONE', 'EMAIL', 'IBAN', 'CREDIT_CARD', 'PESEL', 'NIP', 'REGON', 'ID_CARD', 'ID_NUMBER', 'POSTAL_CODE', 'LOCATION', 'ORGANIZATION', 'DATE_TIME', 'IP_ADDRESS', 'URL']),
   "token": zod.string().min(1).max(jobResultPiiRangesOneItemTokenMax)
 }).describe('Words `start_word` to `end_word` (inclusive) are personal data, shown as `token`.')).max(jobResultPiiRangesOneMax),zod.null()]).optional(),
   "analyses": zod.union([zod.array(zod.union([zod.object({
