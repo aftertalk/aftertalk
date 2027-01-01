@@ -121,3 +121,9 @@ def test_make_client_proxy_rules() -> None:
 def test_no_proxy_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PROVIDER_PROXY", raising=False)
     assert get_cli_settings().provider_proxy is None
+
+
+def test_an_empty_proxy_means_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    # docker-compose.yml sets PROVIDER_PROXY to an empty string when .env leaves it out.
+    monkeypatch.setenv("PROVIDER_PROXY", "")
+    assert get_cli_settings().provider_proxy is None

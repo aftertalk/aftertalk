@@ -6,8 +6,9 @@
 **/.pytest_cache
 **/.ruff_cache
 .git
-.env
-.env.*
+# Any env file, in any folder: a local build must not copy secrets into an image.
+**/.env
+**/.env.*
 spike
 tests
 docs

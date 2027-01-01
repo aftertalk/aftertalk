@@ -60,4 +60,4 @@ Web tests need the dev Postgres (`docker compose -f docker-compose.dev.yml up -d
   explicit yes.
 - **Licence**: AGPL-3.0. Outside contributors sign `CLA.md` on their first
   pull request (`.github/workflows/cla.yml`); never merge an outside pull
-  request whose `cla` check has not passed.
+  request whose `cla/verified` status is not green.

@@ -16,7 +16,7 @@ export const piiRangeTokenMax = 64;
 export const PiiRange = zod.object({
   "start_word": zod.int().min(piiRangeStartWordMin),
   "end_word": zod.int().min(piiRangeEndWordMin),
-  "type": zod.enum(['PERSON', 'PHONE', 'EMAIL', 'IBAN', 'CREDIT_CARD', 'PESEL', 'NIP', 'REGON', 'ID_CARD', 'POSTAL_CODE', 'LOCATION', 'ORGANIZATION', 'DATE_TIME', 'IP_ADDRESS', 'URL']),
+  "type": zod.enum(['PERSON', 'PHONE', 'EMAIL', 'IBAN', 'CREDIT_CARD', 'PESEL', 'NIP', 'REGON', 'ID_CARD', 'ID_NUMBER', 'POSTAL_CODE', 'LOCATION', 'ORGANIZATION', 'DATE_TIME', 'IP_ADDRESS', 'URL']),
   "token": zod.string().min(1).max(piiRangeTokenMax)
 }).describe('Words `start_word` to `end_word` (inclusive) are personal data, shown as `token`.')
 

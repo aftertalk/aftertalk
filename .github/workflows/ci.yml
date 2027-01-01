@@ -28,8 +28,8 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://aftertalk:aftertalk@127.0.0.1:5433/postgres
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           # setup-node reads packageManager and looks for pnpm before corepack has installed it.
@@ -55,8 +55,8 @@ jobs:
   engine:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           version: '0.12.24'
       - run: uv sync --frozen --project apps/engine
@@ -68,8 +68,8 @@ jobs:
   engine-audio:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           version: '0.12.24'
       - run: uv sync --frozen --project apps/engine --extra audio
@@ -77,20 +77,59 @@ jobs:
         run: uv run --frozen --project apps/engine --extra audio python -c "import torch, silero_vad"
       - run: uv run --frozen --project apps/engine --extra audio pytest apps/engine
 
-  # docker-compose.test.yml: the dev services plus the fake providers (item 80b).
-  compose:
+  # The [pii] extra (torch, gliner): the real name-detector test. The model is cached between runs.
+  engine-pii:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.12.24'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('apps/engine/src/aftertalk/pii/names.py', 'apps/engine/uv.lock') }}
+      - run: uv sync --frozen --project apps/engine --extra pii
+      - name: Fail when the extra does not import (the real GLiNER test would only be skipped)
+        run: uv run --frozen --project apps/engine --extra pii python -c "import torch, gliner"
+      - run: uv run --frozen --project apps/engine --extra pii pytest apps/engine/tests/unit -k pii
+
+  # docker-compose.test.yml: the dev services plus the fake providers (item 80b).
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Build and start all services
         run: docker compose -f docker-compose.test.yml up -d --build --wait --wait-timeout 300
       - name: The engine reaches the fake providers
         run: >-
           docker compose -f docker-compose.test.yml exec -T engine python -c
           "import urllib.request; urllib.request.urlopen('http://fake-providers:8000/v1/models')"
+      # The end-to-end test (item 80) drives the services just started, on their empty database.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          # setup-node reads packageManager and looks for pnpm before corepack has installed it.
+          package-manager-cache: false
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      # No retries: /setup exists only until the first run has created the owner.
+      - name: End-to-end test
+        run: pnpm test:e2e
+        env:
+          E2E_COMPOSE: docker compose -f docker-compose.test.yml
+      - name: Keep the trace of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: e2e-trace
+          path: test-results/
+          retention-days: 7
       - name: Show service state
         if: always()
-        run: docker compose -f docker-compose.test.yml ps -a && docker compose -f docker-compose.test.yml logs --tail 50
+        run: docker compose -f docker-compose.test.yml ps -a && docker compose -f docker-compose.test.yml logs --tail 200
 
   # The public repo creates the stub files in apps/web/ee/ once and never edits them.
   # Skipped in the commercial fork, which replaces them.
@@ -98,7 +137,7 @@ jobs:
     if: github.repository == 'aftertalk/aftertalk'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
       - name: Fail when a commit modifies, deletes or renames a file under apps/web/ee/

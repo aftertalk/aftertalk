@@ -1,0 +1,210 @@
+name: Release
+
+# Item 4b. Pushing a version tag on a commit of main, for example v0.1.0, builds the web and engine
+# images for linux/amd64 and publishes them to GitHub Container Registry as
+#   ghcr.io/aftertalk/aftertalk-web:0.1.0     and :latest
+#   ghcr.io/aftertalk/aftertalk-engine:0.1.0  and :latest
+# docker-compose.yml runs the version set in AFTERTALK_VERSION. :latest moves only to the highest
+# stable version: a pre-release (v0.1.0-rc.1) or a later fix on an older line leaves it alone.
+# A version already in the registry is never replaced. If a run fails after pushing one image,
+# delete that package version on GitHub before running it again. A GitHub release for the tag then
+# lists both image sizes in its notes; a release you drafted by hand keeps its text and gets the
+# table added.
+#
+#   git tag -a v0.1.0 -m "Aftertalk 0.1.0" && git push origin v0.1.0
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  images:
+    # The commercial fork merges this file but must never publish over the open-source images.
+    if: github.repository == 'aftertalk/aftertalk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      latest: ${{ steps.version.outputs.latest }}
+      sizes: ${{ steps.sizes.outputs.table }}
+    env:
+      REGISTRY: ghcr.io/aftertalk
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # The whole history and every tag: the commit must be on main, and only the highest release
+          # moves :latest.
+          fetch-depth: 0
+
+      - name: Read the version from the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$TAG is not a version tag such as v0.1.0 or v0.1.0-rc.1"
+            exit 1
+          fi
+          # main is protected: CI is green and a second maintainer approved everything on it.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$TAG points at a commit that is not on main"
+            exit 1
+          fi
+          version="${TAG#v}"
+          # :latest goes to the highest release only, never back to an older one tagged later.
+          highest=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          latest=false
+          [[ "$TAG" == "$highest" ]] && latest=true
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A published version is never replaced: a re-pushed or moved tag fails here.
+      - name: Refuse a version that is already published
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for service in web engine; do
+            if docker buildx imagetools inspect "$REGISTRY/aftertalk-$service:$VERSION" >/dev/null 2>&1; then
+              echo "::error::$REGISTRY/aftertalk-$service:$VERSION is already published"
+              exit 1
+            fi
+          done
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      # Both images are built and loaded before either is pushed, so a failed build publishes
+      # nothing.
+      - name: Build web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/web.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: aftertalk-web:release
+          labels: |
+            org.opencontainers.image.title=Aftertalk web
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      - name: Build engine
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/engine.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: aftertalk-engine:release
+          labels: |
+            org.opencontainers.image.title=Aftertalk engine
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0
+          cache-from: type=gha,scope=engine
+          cache-to: type=gha,scope=engine,mode=max
+
+      - name: Push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          LATEST: ${{ steps.version.outputs.latest }}
+        run: |
+          for service in web engine; do
+            image="$REGISTRY/aftertalk-$service"
+            docker tag "aftertalk-$service:release" "$image:$VERSION"
+            docker push "$image:$VERSION"
+            if [[ "$LATEST" == true ]]; then
+              docker tag "aftertalk-$service:release" "$image:latest"
+              docker push "$image:latest"
+            fi
+          done
+
+      # The table for the release notes. The download size is read from the registry; the unpacked
+      # size is this runner's (overlay2). Docker's containerd image store keeps both copies, so a
+      # server using it needs about the sum of the two.
+      - name: Measure the image sizes
+        id: sizes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Sum of the compressed layers of the linux/amd64 image. A push from Docker's containerd
+          # image store gives an index that names the per-platform manifest, not the manifest itself.
+          download_size() {
+            local raw digest
+            raw=$(docker buildx imagetools inspect --raw "$1")
+            if jq -e '.manifests' <<<"$raw" >/dev/null; then
+              digest=$(jq -r '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")][0].digest' <<<"$raw")
+              raw=$(docker buildx imagetools inspect --raw "${1%:*}@$digest")
+            fi
+            jq '[.layers[].size] | add' <<<"$raw"
+          }
+          {
+            echo "## Image sizes"
+            echo
+            echo "| Image | Download (compressed) | Unpacked (overlay2) |"
+            echo "| --- | --- | --- |"
+            for service in web engine; do
+              image="$REGISTRY/aftertalk-$service:$VERSION"
+              compressed=$(download_size "$image")
+              unpacked=$(docker image inspect --format '{{.Size}}' "aftertalk-$service:release")
+              echo "| \`$image\` | $(numfmt --to=iec --suffix=B "$compressed") | $(numfmt --to=iec --suffix=B "$unpacked") |"
+            done
+          } > sizes.md
+          cat sizes.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "table<<SIZES_EOF"
+            cat sizes.md
+            echo "SIZES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  # A separate job, so that only this step can write to the repository (create the release).
+  release:
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release, or add the sizes to one drafted by hand
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.images.outputs.version }}
+          LATEST: ${{ needs.images.outputs.latest }}
+          SIZES: ${{ needs.images.outputs.sizes }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            body=$(gh release view "$TAG" --json body --jq .body)
+            if grep -q '^## Image sizes' <<<"$body"; then
+              echo "The release notes already list the image sizes"
+              exit 0
+            fi
+            printf '%s\n\n%s\n' "$body" "$SIZES" > notes.md
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            printf '%s\n' "$SIZES" > notes.md
+            flags=(--verify-tag --title "Aftertalk $VERSION" --notes-file notes.md --latest="$LATEST")
+            [[ "$VERSION" == *-* ]] && flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}"
+          fi

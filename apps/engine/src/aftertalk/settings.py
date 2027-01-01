@@ -2,7 +2,7 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +21,12 @@ class CliSettings(BaseSettings):
     # An HTTP proxy for provider calls (PROVIDER_PROXY). Proxy variables in the environment are ignored.
     # Refused together with block_private_addresses: a proxy would get around the address guard.
     provider_proxy: str | None = None
+
+    @field_validator("provider_proxy")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        # docker-compose.yml passes PROVIDER_PROXY empty when .env does not set it.
+        return value or None
 
 
 class Settings(CliSettings):

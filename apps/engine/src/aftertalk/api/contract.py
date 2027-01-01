@@ -36,6 +36,7 @@ PiiType = Literal[
     "NIP",
     "REGON",
     "ID_CARD",
+    "ID_NUMBER",
     "POSTAL_CODE",
     "LOCATION",
     "ORGANIZATION",
