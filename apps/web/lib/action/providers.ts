@@ -192,18 +192,3 @@ export async function deleteProviderConnection(id: string): Promise<ActionResult
     revalidatePath(`/organization/${current.organizationId}`, 'layout');
   });
 }
-
-export type ProviderTestResult = { ok: true; latencyMs: number; wordTimes?: boolean } | { ok: false; code: string };
-
-/**
- * Asks the engine to send one request through the connection. The engine route (`POST
- * /providers/test`) arrives in phase 4; until then the answer is the engine's own "could not reach
- * the provider" code, and a connection saves without a test.
- */
-export async function testProviderConnection(id: string, model?: string): Promise<ActionResult<ProviderTestResult>> {
-  return runAction(async () => {
-    await owned(id);
-    void model;
-    return { ok: false, code: 'provider_unreachable' } as const;
-  });
-}

@@ -11,6 +11,7 @@ import { LANGUAGES, organizationMembers, PII_ACCESS, projectMembers, projects } 
 import { deleteProject as deleteProjectRows } from '@/lib/deletion';
 import { log } from '@/lib/log';
 import type { MemberPiiAccess, MyProjectAccessResponse, ProjectResponse, SupportedLanguage } from '@/lib/types';
+import { isRetentionDays } from '@/lib/utils/retention-days';
 
 import { invalid, oneOf, optionalText, requiredText, uuid } from './helpers';
 import { type ActionResult, ForbiddenError } from './result';
@@ -146,8 +147,7 @@ export async function updateProject(
     }
     if (input?.retentionDays !== undefined) {
       const days = input.retentionDays;
-      if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650))
-        await invalid(i18n.errors.retentionDays);
+      if (days !== null && !isRetentionDays(days)) await invalid(i18n.errors.retentionDays);
       patch.retentionDays = days;
     }
     let accessChange: MemberPiiAccess | null = null;
