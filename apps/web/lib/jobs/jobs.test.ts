@@ -272,6 +272,47 @@ describe('an uploaded call, from queued to completed', () => {
   });
 });
 
+describe('a result Postgres cannot hold as it is', () => {
+  const withFirstWord = (jobId: string, w: string) => {
+    const body = structuredClone(fixedFor(jobId)) as unknown as { transcript: { words: { w: string }[] } };
+    body.transcript.words[0].w = w;
+    return body;
+  };
+
+  test('U+0000 and half a surrogate pair are cleaned, and the result is stored', async () => {
+    const { callId, jobId } = await setup();
+    await tick();
+    expect((await postResult(jobId, withFirstWord(jobId, 'a\0b\ud83dc😀'))).status).toBe(200);
+    const [row] = await db.select().from(transcripts).where(eq(transcripts.callId, callId));
+    expect(row.words[0].w).toBe('ab\ufffdc😀');
+    expect(await jobRow(jobId)).toMatchObject({ status: 'completed' });
+  });
+
+  test('a database error is logged by its code only', async () => {
+    const { callId, jobId } = await setup();
+    await tick();
+    const lines: string[] = [];
+    const spy = jest.spyOn(process.stderr, 'write').mockImplementation((line) => lines.push(String(line)) > 0);
+    // Too long for an integer column: a value error, so the engine is told not to send it again.
+    const tooLong = { ...withFirstWord(jobId, 'Secretname'), duration_ms: 3_000_000_000 };
+    const refused = await postResult(jobId, tooLong);
+    await sql`alter table app.transcripts rename to transcripts_gone`;
+    const { jobId: second } = await addCall((await db.select().from(calls).where(eq(calls.id, callId)))[0].projectId);
+    await db.update(jobs).set({ status: 'sent', sentAt: new Date() }).where(eq(jobs.id, second));
+    try {
+      await expect(postResult(second, withFirstWord(second, 'Secretname'))).rejects.toThrow(/^Database error 42P01$/);
+    } finally {
+      await sql`alter table app.transcripts_gone rename to transcripts`;
+      spy.mockRestore();
+    }
+    expect(refused.status).toBe(422);
+    expect(await jobRow(jobId)).toMatchObject({ status: 'failed', errorCode: 'contract_rejected' });
+    expect((await jobRow(second)).status).toBe('sent');
+    expect(lines.join('')).toContain('result rejected');
+    expect(lines.join('')).not.toContain('Secretname');
+  });
+});
+
 describe('the dispatch pass', () => {
   test('a project without providers fails the job with provider_missing', async () => {
     const { jobId } = await setup({ providers: false });

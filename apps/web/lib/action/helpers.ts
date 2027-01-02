@@ -5,6 +5,8 @@ import 'server-only';
 import { getTranslations } from 'next-intl/server';
 
 import { i18n } from '@/i18n/constants';
+import { DatabaseError } from '@/lib/db/errors';
+import { isStorableText } from '@/lib/utils/storable-text';
 import { isUuid } from '@/lib/utils/uuid';
 
 import { BackendError, NotFoundError } from './result';
@@ -31,6 +33,7 @@ export async function conflict(key: string, values?: Record<string, string | num
 export async function requiredText(value: unknown, max: number): Promise<string> {
   const text = typeof value === 'string' ? value.trim() : '';
   if (text.length === 0 || text.length > max) await invalid(i18n.errors.textLength, { max });
+  if (!isStorableText(text)) await invalid(i18n.errors.invalidInput);
   return text;
 }
 
@@ -40,6 +43,7 @@ export async function optionalText(value: unknown, max: number): Promise<string 
   if (typeof value !== 'string') await invalid(i18n.errors.invalidInput);
   const text = (value as string).trim();
   if (text.length > max) await invalid(i18n.errors.textLength, { max });
+  if (!isStorableText(text)) await invalid(i18n.errors.invalidInput);
   return text.length === 0 ? null : text;
 }
 
@@ -49,9 +53,7 @@ export function oneOf<T extends string>(value: unknown, values: readonly T[]): v
 
 /** Postgres unique violation, for "this name is taken" answers. */
 export function isUniqueViolation(e: unknown): boolean {
-  const code =
-    (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
-  return code === '23505';
+  return e instanceof DatabaseError && e.code === '23505';
 }
 
 /** Escapes `%`, `_` and `\` so user text is matched literally by LIKE. */
