@@ -4,7 +4,7 @@
 // and a session ended by a reset stops working at once.
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api';
 import { nextCookies } from 'better-auth/next-js';
 import { twoFactor } from 'better-auth/plugins';
 
@@ -13,7 +13,11 @@ import { db } from '@/lib/db/client';
 import { account, rateLimit, session, twoFactor as twoFactorTable, user, verification } from '@/lib/db/schema/auth';
 
 import { RESET_LINK_TTL_SECONDS } from './reset-token';
-import { clearSignInFailures, isSignInBlocked, recordSignInFailure } from './throttle';
+import { clearSignInFailures, returnSignInTry, takeSignInTry } from './throttle';
+
+/** The password was right: signed in, or asked for the second factor. Only this clears the count. */
+const isSignedIn = (returned: unknown) =>
+  typeof returned === 'object' && returned !== null && ('user' in returned || 'twoFactorRedirect' in returned);
 
 export const auth = betterAuth({
   appName: 'Aftertalk',
@@ -82,7 +86,7 @@ export const auth = betterAuth({
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.path !== '/sign-in/email') return;
       const email = (ctx.body as { email?: unknown } | undefined)?.email;
-      if (typeof email === 'string' && (await isSignInBlocked(email))) {
+      if (typeof email === 'string' && !(await takeSignInTry(email))) {
         throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many sign-in attempts. Try again in a few minutes.' });
       }
     }),
@@ -91,10 +95,12 @@ export const auth = betterAuth({
       const email = (ctx.body as { email?: unknown } | undefined)?.email;
       if (typeof email !== 'string') return;
       const returned = ctx.context.returned;
-      if (returned instanceof APIError) {
-        // Only a wrong email or password counts, not the 429 above or a malformed request.
-        if (returned.statusCode === 401) await recordSignInFailure(email);
-      } else {
+      // isAPIError, not instanceof: a body that fails validation throws another class of the same name.
+      if (isAPIError(returned)) {
+        // A wrong email or password keeps the try it took, and the 429 above took none. Anything else
+        // (a malformed request) says nothing about the password.
+        if (returned.statusCode !== 401 && returned.statusCode !== 429) await returnSignInTry(email);
+      } else if (isSignedIn(returned)) {
         await clearSignInFailures(email);
       }
     }),
