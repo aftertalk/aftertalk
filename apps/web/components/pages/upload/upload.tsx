@@ -4,7 +4,7 @@ import { ArrowRight, CircleCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { UploadArea } from '@/components/pages/upload/upload-area';
 import { UploadHeader } from '@/components/pages/upload/upload-header';
@@ -74,6 +74,12 @@ interface UploadProps {
 
 export function Upload({ presets, projectId, projectName }: UploadProps) {
   const [files, setFiles] = useState<StagedFile[]>([]);
+  // The queue as it is now, for the running batch: a file can be removed or given other speakers
+  // while the ones before it go up.
+  const filesRef = useRef(files);
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
   const router = useRouter();
   const t = useTranslations();
   // Which file of the running batch is going up, for "Uploading 2 of 5…".
@@ -132,10 +138,14 @@ export function Upload({ presets, projectId, projectName }: UploadProps) {
   };
 
   const startUpload = async () => {
-    const stagedFiles = files.filter((f) => f.status === 'staged');
-    for (const [index, file] of stagedFiles.entries()) {
-      setBatch({ current: index + 1, total: stagedFiles.length });
-      await uploadFile(file);
+    // The files in the queue now; one added later waits for the next click.
+    const waiting = new Set(files.filter((f) => f.status === 'staged').map((f) => f.id));
+    for (let current = 1; ; current++) {
+      const left = filesRef.current.filter((f) => waiting.has(f.id));
+      if (left.length === 0) break;
+      waiting.delete(left[0].id);
+      setBatch({ current, total: current - 1 + left.length });
+      await uploadFile(left[0]);
     }
     setBatch(null);
   };

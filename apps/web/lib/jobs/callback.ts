@@ -4,6 +4,7 @@
 import 'server-only';
 
 import { hasFreshHeaders, verify } from '@/lib/engine/signing';
+import { storableText } from '@/lib/utils/storable-text';
 import { isUuid } from '@/lib/utils/uuid';
 
 export const isJobId = isUuid;
@@ -29,6 +30,15 @@ export async function readCapped(request: Request, max: number): Promise<Buffer 
   return Buffer.concat(chunks);
 }
 
+// Only an escape can put these characters into JSON, so a body without one skips the slower parse.
+const UNSTORABLE_ESCAPE = /\\u(?:0000|d[89a-f])/i;
+
+/** JSON whose text values Postgres can store: one stray character must not cost a whole result. */
+const parseStorable = (text: string): unknown =>
+  UNSTORABLE_ESCAPE.test(text)
+    ? JSON.parse(text, (_, value) => (typeof value === 'string' ? storableText(value) : value))
+    : JSON.parse(text);
+
 export type Callback = { ok: true; json: unknown } | { ok: false; response: Response };
 
 const answer = (status: number, error: string): Callback => ({
@@ -48,7 +58,7 @@ export async function readSigned(request: Request, max: number): Promise<Callbac
   if (raw === null) return answer(413, 'body_too_large');
   if (!verify(request, raw)) return answer(401, 'bad_signature');
   try {
-    return { ok: true, json: JSON.parse(raw.toString('utf8')) };
+    return { ok: true, json: parseStorable(raw.toString('utf8')) };
   } catch {
     return { ok: true, json: undefined };
   }

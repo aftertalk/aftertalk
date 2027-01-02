@@ -61,7 +61,7 @@ Stateless processing: one job in, one result out. Python because the audio
 and model libraries (PyAV, torch, Silero, GLiNER) live there.
 
 - **API**: `POST /jobs` (signed; answers 202 and works in the background),
-  `POST /providers/test`, `GET /healthz`.
+  `GET /healthz`. `POST /providers/test` is planned together with the pipeline.
 - **Pipeline**: decode the audio → detect speech (Silero) → transcribe and
   separate speakers (the project's speech and diarization providers) → build
   turns → redact personal data (pattern rules plus the GLiNER name detector)

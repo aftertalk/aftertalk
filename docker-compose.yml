@@ -42,7 +42,9 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgres://aftertalk:${POSTGRES_PASSWORD}@postgres:5432/aftertalk
+      # The password is not part of the URL: a / or + in it would break the address.
+      DATABASE_URL: postgres://aftertalk@postgres:5432/aftertalk
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       DATA_DIR: /data
       ENGINE_URL: http://engine:8000
     ports:

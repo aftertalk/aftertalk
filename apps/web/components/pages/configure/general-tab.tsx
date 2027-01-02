@@ -6,6 +6,7 @@ import { useState } from 'react';
 
 import { SettingsRow } from '@/components/shared/settings-section';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
@@ -13,6 +14,7 @@ import { i18n } from '@/i18n/constants';
 import { updateProject, type UpdateProjectInput } from '@/lib/action/projects';
 import type { MemberPiiAccess } from '@/lib/types';
 import { backendMessage, unwrap } from '@/lib/utils/backend-error';
+import { isRetentionDays } from '@/lib/utils/retention-days';
 import { LANGUAGE_KEYS, UPLOAD_LANGUAGES, type UploadLanguage } from '@/lib/utils/upload-language';
 
 interface GeneralTabProps {
@@ -82,6 +84,17 @@ export function GeneralTab({
         maxLength={4}
         placeholder={t(i18n.projectConfig.general.retentionNever)}
         disabled={!canManage}
+        // Fewer days, or any limit where there was none, deletes calls for good. A number the server
+        // refuses is not asked about.
+        confirm={(next, saved) =>
+          isRetentionDays(Number(next)) && (saved === '' || Number(next) < Number(saved))
+            ? {
+                title: t(i18n.projectConfig.general.retentionConfirmTitle, { days: Number(next) }),
+                description: t(i18n.projectConfig.general.retentionConfirmText),
+                confirmText: t(i18n.projectConfig.general.retentionConfirm),
+              }
+            : null
+        }
         onSave={(value) => save({ retentionDays: value === '' ? null : Number(value) })}
       />
       <PiiAccessRow
@@ -110,6 +123,8 @@ function SavedNote({ savedAt }: { savedAt: number | null }) {
   );
 }
 
+type Question = { title: string; description: string; confirmText: string };
+
 function TextRow({
   id,
   label,
@@ -121,6 +136,7 @@ function TextRow({
   maxLength,
   placeholder,
   disabled,
+  confirm,
   onSave,
 }: {
   id: string;
@@ -135,6 +151,8 @@ function TextRow({
   maxLength: number;
   placeholder?: string;
   disabled: boolean;
+  /** The question to ask before saving `next`; null saves at once. */
+  confirm?: (next: string, saved: string) => Question | null;
   onSave: (value: string) => Promise<void>;
 }) {
   const t = useTranslations();
@@ -143,7 +161,9 @@ function TextRow({
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
-  const commit = async () => {
+  const [question, setQuestion] = useState<Question | null>(null);
+
+  const commit = async (confirmed = false) => {
     const next = value.trim();
     if (next === saved) {
       setError(null);
@@ -154,6 +174,9 @@ function TextRow({
       return;
     }
     setError(null);
+    const ask = confirmed ? null : (confirm?.(next, saved) ?? null);
+    setQuestion(ask);
+    if (ask) return;
     setSavedAt(null);
     try {
       await onSave(next);
@@ -181,7 +204,7 @@ function TextRow({
             value={value}
             rows={3}
             onChange={(e) => setValue(e.target.value)}
-            onBlur={commit}
+            onBlur={() => commit()}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 setValue(saved);
@@ -199,9 +222,13 @@ function TextRow({
             inputMode={numeric ? 'numeric' : undefined}
             placeholder={placeholder}
             onChange={(e) => setValue(numeric ? e.target.value.replace(/\D/g, '') : e.target.value)}
-            onBlur={commit}
+            onBlur={() => commit()}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Enter') {
+                // Leaving the field may open a question, and this same key press would answer it.
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
               if (e.key === 'Escape') {
                 setValue(saved);
                 setError(null);
@@ -213,6 +240,19 @@ function TextRow({
           />
         )}
         {error && <p className="text-meta text-negative mt-1.5">{error}</p>}
+        {question && (
+          <ConfirmModal
+            open
+            onOpenChange={() => {
+              setQuestion(null);
+              setValue(saved);
+            }}
+            onConfirm={() => commit(true)}
+            {...question}
+            cancelText={t(i18n.common.cancel)}
+            variant="destructive"
+          />
+        )}
       </div>
     </SettingsRow>
   );

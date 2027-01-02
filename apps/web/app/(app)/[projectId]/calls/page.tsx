@@ -6,12 +6,14 @@ import { CallsHeader } from '@/components/pages/calls/calls-header';
 import { CallsNavigation, CallsResults } from '@/components/pages/calls/calls-navigation';
 import { CallsPagination } from '@/components/pages/calls/calls-pagination';
 import { CallsSearch } from '@/components/pages/calls/calls-search';
+import { AutoRefresh } from '@/components/shared/auto-refresh';
 import { CallsTable } from '@/components/shared/calls-table';
 import { PageContainer } from '@/components/shared/page-container';
 import { i18n } from '@/i18n/constants';
 import { projectRoleAtLeast } from '@/lib/access';
 import { getProject } from '@/lib/action/projects';
 import { requireProjectPage } from '@/lib/page-access';
+import { isCallActive } from '@/lib/utils/call-active';
 import { localizedPageMetadata } from '@/lib/utils/page-metadata';
 
 import { type CallsSearchParams, fetchCallsPage, listQuery, parseCallsParams } from './list-params';
@@ -44,6 +46,7 @@ export default async function CallsPage({ params, searchParams }: CallsPageProps
 
   return (
     <PageContainer>
+      <AutoRefresh active={result.calls.some(isCallActive)} />
       <CallsHeader projectId={projectId} projectName={project?.name} canExport={projectRoleAtLeast(role, 'EDITOR')} />
       <CallsNavigation>
         <div className="space-y-4">

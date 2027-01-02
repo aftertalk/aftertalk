@@ -6,7 +6,6 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { useJobErrorSentence } from '@/components/pages/calls/call-status';
 import { EmptyState } from '@/components/shared/empty-state';
 import { PageContainer } from '@/components/shared/page-container';
 import { PageHeader } from '@/components/shared/page-header';
@@ -18,12 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Surface } from '@/components/ui/surface';
 import { i18n } from '@/i18n/constants';
-import {
-  createProviderConnection,
-  deleteProviderConnection,
-  testProviderConnection,
-  updateProviderConnection,
-} from '@/lib/action/providers';
+import { createProviderConnection, deleteProviderConnection, updateProviderConnection } from '@/lib/action/providers';
 import type { DataLocation, ProviderConnection, ProviderKind } from '@/lib/types';
 import { backendMessage, unwrap } from '@/lib/utils/backend-error';
 
@@ -53,39 +47,14 @@ interface OrganizationProvidersProps {
 
 type Editor = { kind: 'add' } | { kind: 'edit'; connection: ProviderConnection } | null;
 
-// Add, edit, test and remove provider connections (item 37d). An API key is write-only: once saved
+// Add, edit and remove provider connections (item 37d). An API key is write-only: once saved
 // the page only says whether one is stored.
 export function OrganizationProviders({ organizationId, organizationName, connections }: OrganizationProvidersProps) {
   const t = useTranslations();
   const router = useRouter();
-  const errorSentence = useJobErrorSentence();
   const [editor, setEditor] = useState<Editor>(null);
   const [removing, setRemoving] = useState<ProviderConnection | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
-  const [testingId, setTestingId] = useState<string | null>(null);
-  // The outcome of the last test of each connection, shown under its row until the page reloads.
-  const [testNote, setTestNote] = useState<Record<string, { ok: boolean; text: string }>>({});
-
-  const handleTest = async (connection: ProviderConnection) => {
-    setTestingId(connection.id);
-    try {
-      const result = unwrap(await testProviderConnection(connection.id));
-      setTestNote((prev) => ({
-        ...prev,
-        [connection.id]: result.ok
-          ? { ok: true, text: t(P.testPassed) }
-          : { ok: false, text: t(P.testFailed, { reason: errorSentence(result.code) }) },
-      }));
-      router.refresh();
-    } catch (e) {
-      setTestNote((prev) => ({
-        ...prev,
-        [connection.id]: { ok: false, text: backendMessage(e) ?? t(P.testFailed, { reason: errorSentence(null) }) },
-      }));
-    } finally {
-      setTestingId(null);
-    }
-  };
 
   const handleRemove = async () => {
     if (!removing) return;
@@ -119,7 +88,6 @@ export function OrganizationProviders({ organizationId, organizationName, connec
         <Surface pad="none">
           <ul className="divide-y divide-black/[0.06] dark:divide-white/[0.06]">
             {connections.map((connection) => {
-              const note = testNote[connection.id];
               return (
                 <li key={connection.id} className="px-5 py-4 md:px-6">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -142,14 +110,6 @@ export function OrganizationProviders({ organizationId, organizationName, connec
                       </p>
                     </div>
                     <div className="flex shrink-0 gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleTest(connection)}
-                        disabled={testingId !== null}
-                      >
-                        {testingId === connection.id ? t(P.testing) : t(P.test)}
-                      </Button>
                       <Button variant="outline" size="sm" onClick={() => setEditor({ kind: 'edit', connection })}>
                         {t(P.edit)}
                       </Button>
@@ -164,11 +124,6 @@ export function OrganizationProviders({ organizationId, organizationName, connec
                       </Button>
                     </div>
                   </div>
-                  {note && (
-                    <p role="status" className={`text-meta mt-2 ${note.ok ? 'text-foreground' : 'text-negative'}`}>
-                      {note.text}
-                    </p>
-                  )}
                   {connection.kind === 'speech' && connection.wordTimes === false && (
                     <p className="text-meta text-muted-foreground mt-2">{t(P.noWordTimes)}</p>
                   )}

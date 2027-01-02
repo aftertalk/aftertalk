@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AudioPlayer, type AudioPlayerHandle } from '@/components/audio-player';
@@ -21,6 +21,7 @@ import {
   useSentimentProgression,
 } from '@/components/pages/dashboard/calls/transcript-insights';
 import { TranscriptTurnsList, turnDomId } from '@/components/pages/dashboard/calls/transcript-turns-list';
+import { AutoRefresh } from '@/components/shared/auto-refresh';
 import { PageContainer } from '@/components/shared/page-container';
 import { PageHeader } from '@/components/shared/page-header';
 import { Surface } from '@/components/ui/surface';
@@ -32,6 +33,7 @@ import { useFormat } from '@/lib/format';
 import type { CallDetail, Turn } from '@/lib/types';
 import { sentimentLabel } from '@/lib/utils/analysis-labels';
 import { backendMessage, unwrap } from '@/lib/utils/backend-error';
+import { isCallActive } from '@/lib/utils/call-active';
 import { cn } from '@/lib/utils/cn';
 
 interface CallDetailViewProps {
@@ -85,15 +87,33 @@ export function CallDetailView({ call, projectId, tasks, backHref, neighbours, c
   const [loadingOriginal, setLoadingOriginal] = useState(false);
   const [logVersion, setLogVersion] = useState(0);
 
+  // A finished run may have replaced the transcript, and the original words on screen are the old ones.
+  const isActive = isCallActive(call);
+  const [wasActive, setWasActive] = useState(isActive);
+  if (isActive !== wasActive) {
+    setWasActive(isActive);
+    setShowOriginal(false);
+    setOriginal(null);
+  }
+  // Counts the changes above, so that words asked for before one are not shown after it.
+  const runVersion = useRef(0);
+  useEffect(() => {
+    runVersion.current++;
+  }, [isActive]);
+
   const toggleOriginal = async (on: boolean) => {
     if (!on) {
       setShowOriginal(false);
       return;
     }
     setLoadingOriginal(true);
+    const version = runVersion.current;
     try {
-      setOriginal(unwrap(await getOriginalTranscript(projectId, call.id)));
-      setShowOriginal(true);
+      const words = unwrap(await getOriginalTranscript(projectId, call.id));
+      if (version === runVersion.current) {
+        setOriginal(words);
+        setShowOriginal(true);
+      }
       setLogVersion((n) => n + 1);
     } catch (e) {
       toast.error(backendMessage(e) ?? t(i18n.calls.detail.originalFailed));
@@ -155,6 +175,7 @@ export function CallDetailView({ call, projectId, tasks, backHref, neighbours, c
   return (
     // A flex column so the player can be laid out last on mobile (see below) without moving in the DOM.
     <PageContainer className="flex flex-col gap-8 space-y-0 pb-6 md:pb-16">
+      <AutoRefresh active={isActive} />
       <CallDetailNav
         call={call}
         projectId={projectId}

@@ -2,6 +2,7 @@ import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '@/components/pages/calls/page-siz
 import { getCallsFiltered, searchCalls } from '@/lib/action/transcription';
 import type { Call, CallSearchResult } from '@/lib/types';
 import { callsDateRangeInput } from '@/lib/utils/date-range';
+import { storableText } from '@/lib/utils/storable-text';
 
 // The list and the call page read the same query string: the call page keeps it so "← Rozmowy" returns
 // to the same page of the same list, and so it can work out where in that list the call sits.
@@ -19,7 +20,7 @@ export function parseCallsParams(params: CallsSearchParams) {
   const page = Math.max(1, parseInt(params.page || '1', 10) || 1);
   const requestedSize = parseInt(params.size || String(DEFAULT_PAGE_SIZE), 10);
   const pageSize = (PAGE_SIZES as readonly number[]).includes(requestedSize) ? requestedSize : DEFAULT_PAGE_SIZE;
-  const q = params.q?.trim() ?? '';
+  const q = storableText(params.q ?? '').trim();
 
   // Date filter and page size, without q and page: what the search bar keeps when it navigates.
   const baseQuery = new URLSearchParams();
