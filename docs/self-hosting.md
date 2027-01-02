@@ -45,7 +45,7 @@ In `.env`, set `PUBLIC_URL` to the address people will type into the browser,
 and replace every `change-me`. The four secrets are generated like this:
 
 ```sh
-openssl rand -hex 32      # POSTGRES_PASSWORD (hex: it goes into a URL, where / breaks it)
+openssl rand -base64 32   # POSTGRES_PASSWORD
 openssl rand -base64 32   # BETTER_AUTH_SECRET
 openssl rand -base64 32   # SECRETS_KEY (must be exactly 32 bytes, base64)
 openssl rand -base64 32   # ENGINE_CALLBACK_SECRET
