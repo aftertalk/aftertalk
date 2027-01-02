@@ -15,6 +15,13 @@
       "when": 1797720371807,
       "tag": "0001_pii_id_number",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798849151633,
+      "tag": "0002_fk_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -353,6 +353,7 @@ export const calls = appSchema.table(
   (t) => [
     index('calls_project_created_idx').on(t.projectId, t.createdAt.desc()),
     index('calls_audio_sha256_idx').on(t.audioSha256),
+    index('calls_manual_category_idx').on(t.manualCategoryId),
     oneOf('calls_status_check', 'status', CALL_STATUSES),
     check('calls_language_check', sql`language is null or language in ('pl', 'en', 'uk', 'de')`),
     check('calls_forced_language_check', sql`forced_language is null or forced_language in ('pl', 'en', 'uk', 'de')`),
@@ -466,6 +467,9 @@ export const analyses = appSchema.table(
   },
   (t) => [
     uniqueIndex('analyses_call_kind').on(t.callId, t.kind),
+    // Postgres looks these up for every deleted job and template; without an index it reads the table.
+    index('analyses_job_idx').on(t.jobId),
+    index('analyses_template_idx').on(t.templateId),
     oneOf('analyses_kind_check', 'kind', ANALYSIS_KINDS),
     oneOf('analyses_status_check', 'status', ANALYSIS_STATUSES),
   ]
@@ -524,6 +528,7 @@ export const actionItems = appSchema.table(
     index('action_items_project_id_idx').on(t.projectId),
     index('action_items_status_idx').on(t.projectId, t.status),
     index('action_items_call_idx').on(t.callId),
+    index('action_items_quote_idx').on(t.quoteId),
     oneOf('action_items_status_check', 'status', ACTION_ITEM_STATUSES),
     oneOf('action_items_priority_check', 'priority', ACTION_ITEM_PRIORITIES),
   ]
